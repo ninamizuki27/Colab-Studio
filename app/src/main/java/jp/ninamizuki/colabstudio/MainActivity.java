@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setClipToPadding(false);
         scroll.setPadding(0, getResources().getIdentifier("status_bar_height","dimen","android")==0?24:getResources().getDimensionPixelSize(getResources().getIdentifier("status_bar_height","dimen","android")),0,80);
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(20),dp(12),dp(20),dp(24)); root.setBackgroundColor(0xfff5f5f1); root.setFocusableInTouchMode(true); scroll.addView(root); setContentView(scroll); root.requestFocus(); getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        label(root,"COLAB / STUDIO",26); label(root,"公式 API 接続テスト · 0.1.2",14);
+        label(root,"COLAB / STUDIO",26); label(root,"公式 API 接続テスト · 0.1.3",14);
         status=label(root,"未認証",17);
         runtime=getPreferences(0).getString("runtime","");
         if(!runtime.isEmpty()) status.setText("前回のランタイム: "+runtime);
@@ -222,10 +222,15 @@ public class MainActivity extends Activity {
         }catch(Exception e){if(gen==generation){note(e.getMessage());kernel="";finish(gen,"実行エラー · GPUの解放を確認");}}});
     }
     private void finish(long gen,String s){if(gen!=generation)return;executing=false;state(s);update();}
+    // Encode data independently of Python source syntax (JSONObject.quote can escape /).
+    private String pythonText(String value){
+        String encoded=android.util.Base64.encodeToString(value.getBytes(java.nio.charset.StandardCharsets.UTF_8),android.util.Base64.NO_WRAP);
+        return "base64.b64decode(\'"+encoded+"\').decode(\'utf-8\')";
+    }
     private void generate(boolean pic){
         String m=model.getText().toString().trim(), p=prompt.getText().toString();
         if(!m.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")){note("モデルIDは owner/model 形式で入力");return;}
-        String head="import torch, gc\nassert torch.cuda.is_available(), 'GPU unavailable'\nmodel_id="+JSONObject.quote(m)+"\nprompt="+JSONObject.quote(p)+"\n";
+        String head="import torch, gc, base64\nassert torch.cuda.is_available(), 'GPU unavailable'\nmodel_id="+pythonText(m)+"\nprompt="+pythonText(p)+"\n";
         String cleanup="globals().pop('studio_model',None)\nglobals().pop('studio_pipe',None)\ngc.collect(); torch.cuda.empty_cache()\n";
         String code=pic?head+cleanup+"from diffusers import AutoPipelineForText2Image\nfrom IPython.display import display\nstudio_pipe=AutoPipelineForText2Image.from_pretrained(model_id,torch_dtype=torch.float16,use_safetensors=True).to('cuda')\nimg=studio_pipe(prompt,width=512,height=512,num_inference_steps=4,guidance_scale=0.0).images[0]\ndisplay(img)\n":head+cleanup+"from transformers import AutoTokenizer, AutoModelForCausalLM\ntok=AutoTokenizer.from_pretrained(model_id,trust_remote_code=False)\nstudio_model=AutoModelForCausalLM.from_pretrained(model_id,torch_dtype=torch.float16,use_safetensors=True,trust_remote_code=False).to('cuda')\ntry:\n    formatted=tok.apply_chat_template([{'role':'user','content':prompt}],tokenize=False,add_generation_prompt=True)\nexcept (ValueError,TypeError):\n    formatted=prompt\ninputs=tok(formatted,return_tensors='pt').to('cuda')\nwith torch.inference_mode():\n    result=studio_model.generate(**inputs,max_new_tokens=256,do_sample=True,temperature=0.7)\nprint(tok.decode(result[0,inputs['input_ids'].shape[1]:],skip_special_tokens=True))\n";
         execute(code);
