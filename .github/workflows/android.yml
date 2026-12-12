@@ -50,7 +50,17 @@ jobs:
           printf '%s' "$SIGNING_KEY_B64" | base64 --decode > "$HOME/.android/debug.keystore"
           keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
       - name: Build
-        run: gradle :app:assembleDebug --stacktrace
+        shell: bash
+        run: |
+          gradle :app:assembleDebug --stacktrace --no-build-cache \
+            -Pandroid.injected.signing.store.file="$HOME/.android/debug.keystore" \
+            -Pandroid.injected.signing.store.password=android \
+            -Pandroid.injected.signing.key.alias=androiddebugkey \
+            -Pandroid.injected.signing.key.password=android
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$APKSIGNER" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$RUNNER_TEMP/colab-signed.apk" "$APK"
+          mv "$RUNNER_TEMP/colab-signed.apk" "$APK"
       - name: Signing fingerprint
         shell: bash
         run: |
