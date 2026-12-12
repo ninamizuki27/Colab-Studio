@@ -93,7 +93,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 27\n");
+        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 28\n");
         renewalDay=Math.max(1,Math.min(31,getPreferences(0).getInt("renewalDay",4)));
         runtime=getPreferences(0).getString("runtime","");useSessionApi=getPreferences(0).getBoolean("useSessionApi",false);sessionGpu=getPreferences(0).getString("sessionGpu","");sessionShape=getPreferences(0).getString("sessionShape","");
         runtimeStart=getPreferences(0).getLong("runtimeStart",0);
@@ -156,7 +156,7 @@ public class MainActivity extends Activity {
         LinearLayout actions=row();actions.setClipChildren(false);actions.setClipToPadding(false);p.addView(actions,new LinearLayout.LayoutParams(-1,-2));tile(actions,"文章生成","",GREEN,false,()->openMode(false));tile(actions,"画像生成","",PURPLE,true,()->openMode(true));
         Button models=button(p,"モデルを探す　›",v->showPage("library"));models.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         LinearLayout gpuCard=card(p,BG);LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);gpuCard.addView(head);TextView heading=title(head,"GPU",17);heading.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));homeGpu=label(head,"未接続",14);
-        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 27");
+        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 28");
     }
     private void openColab(){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://colab.research.google.com/")));}catch(Exception e){toast("ブラウザを開けませんでした");}}
     private void resetBalance(){budgetAccount="";budgetDate="";budgetOpening=Double.NaN;budgetTarget=Double.NaN;budgetEstimate=0;budgetSampleAt=0;budgetSampleRate=0;cuBalance=Double.NaN;cuRate=Double.NaN;sessionCount=-1;balanceAt=0;balanceError="";balanceLoading=false;renderBalance();}
@@ -314,7 +314,7 @@ public class MainActivity extends Activity {
         button(advanced,"生成通知を許可",v->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},240);else toast("通知は許可済みです");});refresh=button(advanced,"GPU候補を更新",v->loadSpecs());test=button(advanced,"GPU接続テスト",v->execute("import torch\nprint(torch.__version__)\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"));
         project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",DEFAULT_PROJECT));manual=field(advanced,"テスト用 OAuth アクセストークン","");manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return;token=manual.getText().toString().trim();manual.setText("");resetBalance();loadBalance(false);loadSpecs();});TextView cert=caption(advanced,"パッケージ: "+getPackageName()+"\nSHA-1: "+certificateSha1());cert.setTextIsSelectable(true);
-        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 27");
+        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 28");
     }
     private void refreshRuntimeInfo(){if(homePlan==null||runtimeInfo==null)return;if(connectionMode!=null){connectionMode.setText("接続方式："+(useSessionApi?"Colabセッション":"公開API")+"　⌄");connectionMode.setVisibility(runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(connectionMode,!busy&&!executing&&!authPending&&runtime.isEmpty());}homePlan.setText(token.isEmpty()?"未認証":plan);String elapsed=runtimeStart>0?String.format(Locale.US," · %02d:%02d",Math.max(0,System.currentTimeMillis()-runtimeStart)/60000,(Math.max(0,System.currentTimeMillis()-runtimeStart)/1000)%60):"";String s=runtime.isEmpty()?"未接続":(activeGpu.isEmpty()?"接続状態を確認":activeGpu.replace(" / SHAPE_STANDARD","").replace(" / SHAPE_HIGHMEM"," High RAM"))+elapsed;if(busy&&!runtime.isEmpty()&&runtimeStart==0)s="起動確認中";else if(uncertain&&!runtime.isEmpty())s="状態未確認";homeGpu.setText(s);runtimeInfo.setText(s);homeConnect.setText(token.isEmpty()?"Googleでログイン":runtime.isEmpty()?"GPUを選ぶ":"GPU管理");quickGpu.setText(runtime.isEmpty()?"GPU":busy?"処理中":token.isEmpty()?"GPU確認":"GPU解放");}
     private void confirmRelease(){if(runtime.isEmpty()||busy||token.isEmpty())return;new AlertDialog.Builder(this).setTitle("GPUを解放").setMessage(executing?(recoveryNotice?"通信切断後も生成が続いている可能性があります。解放すると結果を失います。":"実行中の生成も停止します。"):"次回の生成時に再接続します。").setNegativeButton("取消",null).setPositiveButton("解放",(d,w)->releaseRuntime()).show();}
@@ -490,10 +490,11 @@ public class MainActivity extends Activity {
         JSONObject prep=tunnel(url,"GET",null);String xsrf=prep.optString("token");if(xsrf.isEmpty())throw new IOException("Session release authorization missing");
         tunnel(url,"POST",xsrf);
     }
+    private static class OperationFailed extends IOException { final int code; OperationFailed(int code,String message){super(message);this.code=code;} }
     private JSONObject waitOp(JSONObject op)throws Exception{
         for(int i=0;i<180;i++){
             if(op.optBoolean("done")){
-                if(op.has("error"))throw new IOException(op.getJSONObject("error").optString("message","Operation failed"));
+                if(op.has("error")){JSONObject e=op.getJSONObject("error");throw new OperationFailed(e.optInt("code",-1),e.optString("message","Operation failed"));}
                 return op.optJSONObject("response")==null?new JSONObject():op.getJSONObject("response");
             }
             String name=op.getString("name");if(!name.startsWith("operations/"))throw new IOException("Invalid operation name");
@@ -535,21 +536,78 @@ public class MainActivity extends Activity {
         if(busy||executing||gpuDialog||!runtime.isEmpty())return;
         if(token.isEmpty()){authorize();return;}
         if(specs.isEmpty()){chatPending=false;stopTransfer();toast("利用可能なGPUがありません");return;}
-        String[] labels=new String[specs.size()];
-        for(int i=0;i<labels.length;i++){JSONObject s=specs.get(i);labels[i]=s.optString("accelerator")+("SHAPE_HIGHMEM".equals(s.optString("shape"))?" · High RAM":"");}
-        int[] selected={Math.max(0,gpu.getSelectedItemPosition())};
+        boolean autoAllowed=!useSessionApi;
+        int offset=autoAllowed?1:0;
+        String[] labels=new String[specs.size()+offset];
+        if(autoAllowed)labels[0]="自動 · A100 → G4 → L4 → T4";
+        for(int i=0;i<specs.size();i++){JSONObject s=specs.get(i);labels[i+offset]=s.optString("accelerator")+("SHAPE_HIGHMEM".equals(s.optString("shape"))?" · High RAM":"");}
+        boolean autoPreferred=getPreferences(0).getBoolean("autoGpuPreferred",true);
+        int[] selected={autoAllowed&&autoPreferred?0:Math.max(0,gpu.getSelectedItemPosition())+offset};
         gpuDialog=true;update();
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("GPUを選択 · "+(useSessionApi?"セッション":"公開API")).setSingleChoiceItems(labels,selected[0],(dlg,i)->selected[0]=i).setNegativeButton("取消",(dlg,w)->{chatPending=false;stopTransfer();}).setPositiveButton(code==null?"起動":"起動して生成",(dlg,w)->{gpuDialog=false;gpu.setSelection(selected[0]);startRuntime(selected[0],code);}).create();
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("GPUを選択 · "+(useSessionApi?"セッション":"公開API")).setSingleChoiceItems(labels,selected[0],(dlg,i)->selected[0]=i).setNegativeButton("取消",(dlg,w)->{chatPending=false;stopTransfer();}).setPositiveButton(code==null?"起動":"起動して生成",(dlg,w)->{
+            gpuDialog=false;int idx=selected[0]-offset;
+            if(autoAllowed)getPreferences(0).edit().putBoolean("autoGpuPreferred",idx<0).apply();
+            if(idx>=0)gpu.setSelection(idx);startRuntime(idx,code);
+        }).create();
         d.setOnCancelListener(dlg->{chatPending=false;stopTransfer();});d.setOnDismissListener(dlg->{gpuDialog=false;update();});d.show();
     }
+    private ArrayList<JSONObject> gpuCandidates(int idx){
+        ArrayList<JSONObject> candidates=new ArrayList<>();
+        if(idx>=0&&idx<specs.size()){candidates.add(specs.get(idx));return candidates;}
+        // Only one standard shape for each accelerator. Do not silently fall back to CPU.
+        for(String preferred:new String[]{"A100","G4","L4","T4"}){
+            for(JSONObject spec:specs)if(preferred.equals(spec.optString("accelerator"))&&"SHAPE_STANDARD".equals(spec.optString("shape"))){candidates.add(spec);break;}
+        }
+        return candidates;
+    }
+    private boolean confirmedCapacityFailure(Exception e){
+        if(!(e instanceof OperationFailed))return false;
+        OperationFailed op=(OperationFailed)e;
+        return op.code==8||String.valueOf(op.getMessage()).toLowerCase(Locale.US).contains("resource_exhausted");
+    }
+    private void cleanupFailedPublicAssignment()throws Exception{
+        String target=runtime;
+        // Only called after the creation operation has reported a terminal capacity failure.
+        // If a runtime is visible, delete only this app's own runtime before proceeding.
+        try{
+            api("GET","/v1beta/"+target,null);
+            JSONObject op=api("DELETE","/v1beta/"+target,null);
+            if(op.has("name")||op.has("done"))waitOp(op);
+            try{api("GET","/v1beta/"+target,null);throw new IOException("旧ランタイムの解放が未確認です");}
+            catch(IOException e){if(!String.valueOf(e.getMessage()).startsWith("HTTP 404"))throw e;}
+        }catch(IOException e){if(!String.valueOf(e.getMessage()).startsWith("HTTP 404"))throw e;}
+        remember("");uncertain=false;activeGpu="";runtimeStart=0;kernel="";kernelRuntime="";
+        getPreferences(0).edit().remove("runtimeStart").remove("activeGpu").apply();
+        note("割り当て失敗したランタイムの不在を確認: "+target);
+    }
     private void startRuntime(int idx,String code){
-        if(idx<0||idx>=specs.size()||!runtime.isEmpty()||busy)return;
-        JSONObject spec=specs.get(idx);String selectedGpu=spec.optString("accelerator")+" / "+spec.optString("shape");
+        if(idx<-1||idx>=specs.size()||!runtime.isEmpty()||busy||idx==-1&&useSessionApi)return;
+        ArrayList<JSONObject> candidates=gpuCandidates(idx);
+        if(candidates.isEmpty()){chatPending=false;toast("自動選択できるGPUがありません");return;}
+        boolean automatic=idx==-1,sessionMode=useSessionApi;
         if(code!=null)beginTransfer();job(()->{
-            String id="studio-"+UUID.randomUUID().toString().substring(0,12);if(useSessionApi){sessionGpu=spec.optString("accelerator");sessionShape=spec.optString("shape");getPreferences(0).edit().putString("sessionGpu",sessionGpu).putString("sessionShape",sessionShape).commit();remember("session/"+UUID.randomUUID());}else remember("runtimes/"+id);note("GPU request: "+selectedGpu+" | "+(isSession(runtime)?"session":"public"));
-            state("GPUを起動中…");try{
-                if(isSession(runtime))createSession(runtime);else{JSONObject result=waitOp(api("POST","/v1beta/runtimes?runtimeId="+id+"&requestId="+UUID.randomUUID(),obj("runtimeSpec",spec)));if(result.has("name"))remember(result.getString("name"));}activeGpu=selectedGpu;runtimeStart=System.currentTimeMillis();getPreferences(0).edit().putLong("runtimeStart",runtimeStart).putString("activeGpu",activeGpu).apply();state("GPU接続済み");note("Runtime: "+runtime);
-            }catch(Exception e){uncertain=true;note("起動未確認。GPUの解放を確認してください。");if(e.getMessage()!=null&&e.getMessage().toLowerCase(Locale.US).contains("resource_exhausted"))note("GPUの割り当てに失敗しました。解放後、別のGPUを選択してください。CU不足か空き不足かはこのエラーだけでは判断できません。");throw e;}
+            for(int attempt=0;attempt<candidates.size();attempt++){
+                JSONObject spec=candidates.get(attempt);String selectedGpu=spec.optString("accelerator")+" / "+spec.optString("shape");
+                String id="studio-"+UUID.randomUUID().toString().substring(0,12);
+                if(sessionMode){sessionGpu=spec.optString("accelerator");sessionShape=spec.optString("shape");getPreferences(0).edit().putString("sessionGpu",sessionGpu).putString("sessionShape",sessionShape).commit();remember("session/"+UUID.randomUUID());}else remember("runtimes/"+id);
+                note("GPU request: "+selectedGpu+" | "+(isSession(runtime)?"session":"public")+(automatic?" | auto "+(attempt+1)+"/"+candidates.size():""));
+                state("GPU起動中 · "+spec.optString("accelerator")+(automatic?" ("+(attempt+1)+"/"+candidates.size()+")":""));
+                try{
+                    if(isSession(runtime))createSession(runtime);else{JSONObject result=waitOp(api("POST","/v1beta/runtimes?runtimeId="+id+"&requestId="+UUID.randomUUID(),obj("runtimeSpec",spec)));if(result.has("name"))remember(result.getString("name"));}
+                    activeGpu=selectedGpu;runtimeStart=System.currentTimeMillis();getPreferences(0).edit().putLong("runtimeStart",runtimeStart).putString("activeGpu",activeGpu).apply();uncertain=false;state("GPU接続済み · "+spec.optString("accelerator"));note("Runtime: "+runtime);return;
+                }catch(Exception e){
+                    uncertain=true;
+                    if(automatic&&confirmedCapacityFailure(e)){
+                        note("GPU割り当て失敗: "+selectedGpu+" · "+String.valueOf(e.getMessage()));
+                        cleanupFailedPublicAssignment();
+                        if(attempt+1<candidates.size()){state("GPU自動切替 · "+candidates.get(attempt+1).optString("accelerator"));continue;}
+                        throw new IOException("resource_exhausted: 自動選択したGPUを確保できませんでした",e);
+                    }
+                    note("起動未確認。GPUの解放を確認してください。");
+                    if(String.valueOf(e.getMessage()).toLowerCase(Locale.US).contains("resource_exhausted"))note("GPUの割り当てに失敗しました。解放後、別のGPUを選択してください。");
+                    throw e;
+                }
+            }
         },()->{loadBalance(false);if(code!=null)execute(code,true);});
     }
     private synchronized void releaseRuntime(){
