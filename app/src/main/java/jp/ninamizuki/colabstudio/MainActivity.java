@@ -94,7 +94,19 @@ public class MainActivity extends Activity {
     private Button libraryType,saveImage,modelPicker,quickGpu,homeConnect,modeText,modeImage;
     private String queuedCode=null;
     private boolean gpuDialog=false;
-    private boolean imageMode=false,libraryImages=false,hasImage=false;
+    private boolean imageMode=false,libraryImages=false,hasImage=false,videoMode=false,videoFromImage=false;
+    private static final int VIDEO_ORANGE=0xffec5b36,VIDEO_PICK=253;
+    private static final String WAN="Wan-AI/Wan2.1-T2V-1.3B-Diffusers",LTX="Lightricks/LTX-Video";
+    private LinearLayout workBody,workModelCard,workPromptCard,workResultCard,videoSourceGroup;
+    private Button videoGenerate,videoType,videoModelButton,videoSave,videoImageButton,animateImage,videoPlay;
+    private EditText videoPrompt,videoNegative,videoWidth,videoHeight,videoFrames,videoFps,videoSteps,videoCfg,videoSeed;
+    private TextView videoHint,videoResultInfo;
+    private ImageView videoSourcePreview;
+    private VideoView videoView;
+    private Bitmap videoSource;
+    private File videoFile;
+    private String videoModel=WAN;
+    private volatile boolean videoJob=false;
     private String currentPage="home",plan="未認証",activeGpu="",textModel="Qwen/Qwen2.5-0.5B-Instruct",imageModel="stabilityai/sd-turbo",textDraft="",imageDraft="";
     private long runtimeStart=0, deliveredGen=-1;
     private final JSONArray conversation=new JSONArray();
@@ -109,7 +121,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 30\n");
+        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 31\n");
         renewalDay=Math.max(1,Math.min(31,getPreferences(0).getInt("renewalDay",4)));
         gpuPolicy=Math.max(0,Math.min(2,getPreferences(0).getInt("gpuPolicy",1)));releasePolicy=getPreferences(0).getInt("releasePolicy",5);
         runtime=getPreferences(0).getString("runtime","");useSessionApi=getPreferences(0).getBoolean("useSessionApi",false);sessionGpu=getPreferences(0).getString("sessionGpu","");sessionShape=getPreferences(0).getString("sessionShape","");
@@ -126,7 +138,7 @@ public class MainActivity extends Activity {
         LinearLayout brand=row();brand.setGravity(Gravity.CENTER_VERTICAL);TextView logo=label(brand,"Colab Studio",23);logo.setTypeface(null,android.graphics.Typeface.BOLD);logo.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));quickGpu=button(brand,"GPU",v->{if(!runtime.isEmpty()&&!token.isEmpty()&&!busy)confirmRelease();else showPage("runtime");});quickGpu.setTextSize(12);LinearLayout.LayoutParams quickParams=new LinearLayout.LayoutParams(-2,-2);quickParams.leftMargin=dp(12);quickGpu.setLayoutParams(quickParams);quickGpu.setSingleLine(true);bar.addView(brand);
         status=label(bar,runtime.isEmpty()?"未接続":"GPUの状態を確認してください",12);status.setTextColor(MUTED);status.setMaxLines(2);status.setEllipsize(android.text.TextUtils.TruncateAt.END);shell.addView(bar);
         host=new FrameLayout(this);shell.addView(host,new LinearLayout.LayoutParams(-1,0,1));
-        buildHome();buildGeneration();buildLibrary();buildRuntime();
+        buildHome();buildStudioChooser();buildGeneration();buildVideo();buildLibrary();buildRuntime();
         LinearLayout bottom=row();bottomNav=bottom;bottom.setPadding(dp(12),dp(6),dp(12),dp(6));bottom.setBackground(round(BG,0,0));
         for(String[] item:new String[][]{{"home","ホーム"},{"gen","生成"},{"library","モデル"},{"runtime","GPU"}}){
             final String key=item[0];Button x=button(bottom,item[1],v->showPage(key));x.setTextSize(13);x.setMinHeight(dp(48));LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(0,-2,1);np.setMargins(dp(2),0,dp(2),0);x.setLayoutParams(np);x.setSingleLine(true);nav.put(key,x);
@@ -148,17 +160,18 @@ public class MainActivity extends Activity {
     private void primary(Button b){accent(b,GREEN);}
     private void accent(Button b,int color){b.setTextColor(0xffffffff);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),round(color,13,0),null));}
     private void enabled(Button b,boolean on){b.setEnabled(on);b.setAlpha(on?1f:.42f);}
-    private void tile(LinearLayout parent,String name,String sub,int color,boolean pic,Runnable action){
+    private void tile(LinearLayout parent,String name,String sub,int color,int kind,Runnable action){
         LinearLayout t=column();t.setPadding(dp(16),dp(17),dp(16),dp(17));t.setGravity(Gravity.TOP);t.setMinimumHeight(dp(112));t.setClipChildren(false);t.setClipToPadding(false);
         t.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22ffffff),round(color,22,0),null));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(pic?dp(5):0,dp(2),pic?0:dp(5),dp(12));parent.addView(t,lp);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(kind==0?0:dp(4),dp(2),kind==2?0:dp(4),dp(12));parent.addView(t,lp);
         View icon=new View(this){final Paint paint=new Paint(3);@Override protected void onDraw(Canvas canvas){
             super.onDraw(canvas);canvas.save();canvas.scale(getWidth()/40f,getHeight()/40f);paint.setColor(Color.WHITE);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.3f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
-            if(pic){canvas.drawRoundRect(4,5,36,34,5,5,paint);canvas.drawCircle(14,14,3,paint);Path path=new Path();path.moveTo(6,29);path.lineTo(15,22);path.lineTo(21,27);path.lineTo(29,17);path.lineTo(35,23);canvas.drawPath(path,paint);}
+            if(kind==2){canvas.drawRoundRect(4,7,36,33,5,5,paint);Path play=new Path();play.moveTo(16,13);play.lineTo(26,20);play.lineTo(16,27);play.close();canvas.drawPath(play,paint);}
+            else if(kind==1){canvas.drawRoundRect(4,5,36,34,5,5,paint);canvas.drawCircle(14,14,3,paint);Path path=new Path();path.moveTo(6,29);path.lineTo(15,22);path.lineTo(21,27);path.lineTo(29,17);path.lineTo(35,23);canvas.drawPath(path,paint);}
             else{canvas.drawRoundRect(4,5,36,30,7,7,paint);Path path=new Path();path.moveTo(12,30);path.lineTo(12,36);path.lineTo(21,30);canvas.drawPath(path,paint);canvas.drawLine(12,14,28,14,paint);canvas.drawLine(12,21,23,21,paint);}canvas.restore();
         }};
         t.addView(icon,new LinearLayout.LayoutParams(dp(36),dp(36)));
-        TextView heading=title(t,name,20);heading.setTextColor(Color.WHITE);heading.setPadding(0,dp(13),0,dp(3));if(!sub.isEmpty()){TextView hint=label(t,sub,12);hint.setTextColor(0xfff2f3ff);}t.setOnClickListener(v->action.run());
+        TextView heading=title(t,name,18);heading.setTextColor(Color.WHITE);heading.setPadding(0,dp(13),0,dp(3));if(!sub.isEmpty()){TextView hint=label(t,sub,12);hint.setTextColor(0xfff2f3ff);}t.setOnClickListener(v->action.run());
     }
     private void buildHome(){
         LinearLayout p=page("home");
@@ -170,10 +183,10 @@ public class MainActivity extends Activity {
         dailyValue=title(balance,"— CU",24);dailyValue.setTextColor(GREEN);dailyDetail=caption(balance,"残高取得後に計算します");
         LinearLayout ba=row();balance.addView(ba);balanceRefresh=button(ba,"更新",v->{if(token.isEmpty()||balanceError.equals("HTTP 401")||balanceError.equals("HTTP 403"))authorize();else loadBalance(true);});primary(balanceRefresh);LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,-2,1);bp.rightMargin=dp(8);balanceRefresh.setLayoutParams(bp);
         balanceWeb=button(ba,"公式Colab",v->openColab());balanceWeb.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        LinearLayout actions=row();actions.setClipChildren(false);actions.setClipToPadding(false);p.addView(actions,new LinearLayout.LayoutParams(-1,-2));tile(actions,"文章生成","",GREEN,false,()->openMode(false));tile(actions,"画像生成","",PURPLE,true,()->openMode(true));
+        LinearLayout actions=row();actions.setClipChildren(false);actions.setClipToPadding(false);p.addView(actions,new LinearLayout.LayoutParams(-1,-2));tile(actions,"文章","",GREEN,0,()->openMode(false));tile(actions,"画像","",PURPLE,1,()->openMode(true));tile(actions,"動画","",VIDEO_ORANGE,2,()->openVideo());
         Button models=button(p,"モデルを探す　›",v->showPage("library"));models.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         LinearLayout gpuCard=card(p,BG);LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);gpuCard.addView(head);TextView heading=title(head,"GPU",17);heading.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));homeGpu=label(head,"未接続",14);
-        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 30");
+        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 31");
     }
     private void openColab(){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://colab.research.google.com/")));}catch(Exception e){toast("ブラウザを開けませんでした");}}
     private void resetBalance(){budgetAccount="";budgetDate="";budgetOpening=Double.NaN;budgetTarget=Double.NaN;budgetEstimate=0;budgetSampleAt=0;budgetSampleRate=0;cuBalance=Double.NaN;cuRate=Double.NaN;sessionCount=-1;balanceAt=0;balanceError="";balanceLoading=false;renderBalance();}
@@ -255,20 +268,21 @@ public class MainActivity extends Activity {
             }catch(Exception e){String detail=e instanceof IOException?String.valueOf(e.getMessage()):e.getClass().getSimpleName();ui(()->{if(isDestroyed()||!requestToken.equals(token))return;boolean first=balanceError.isEmpty();balanceError=detail;balanceLoading=false;renderBalance();if(first||manualRefresh)note("CU残高取得失敗: "+detail);});}
         });
     }
+    private void buildStudioChooser(){LinearLayout p=page("gen");title(p,"Studio",27);caption(p,"生成するものを選択");LinearLayout r=row();p.addView(r);tile(r,"文章","",GREEN,0,()->openMode(false));tile(r,"画像","",PURPLE,1,()->openMode(true));tile(r,"動画","",VIDEO_ORANGE,2,()->openVideo());}
     private void buildGeneration(){
-        LinearLayout p=page("gen");genTitle=title(p,"文章生成",25);genTitle.setVisibility(View.GONE);genHint=caption(p,"");genHint.setVisibility(View.GONE);
-        LinearLayout tabs=row();p.addView(tabs);modeText=button(tabs,"文章",v->openMode(false));modeImage=button(tabs,"画像",v->openMode(true));LinearLayout.LayoutParams mt=new LinearLayout.LayoutParams(0,-2,1);mt.rightMargin=dp(5);mt.bottomMargin=dp(12);modeText.setLayoutParams(mt);LinearLayout.LayoutParams mi=new LinearLayout.LayoutParams(0,-2,1);mi.leftMargin=dp(5);mi.bottomMargin=dp(12);modeImage.setLayoutParams(mi);
-        LinearLayout mc=card(p,0xffffffff);caption(mc,"モデル");model=field(mc,"Hugging Face モデル ID",textModel);model.setVisibility(View.GONE);modelPicker=button(mc,textModel,v->chooseModel());modelPicker.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        chatHistory=label(p,"",14);chatHistory.setTextIsSelectable(true);chatHistory.setVisibility(View.GONE);
-        LinearLayout pc=card(p,0xffffffff);prompt=field(pc,"メッセージを入力","");prompt.setMinLines(3);
+        LinearLayout p=page("work");LinearLayout heading=row();heading.setGravity(Gravity.CENTER_VERTICAL);p.addView(heading);genTitle=title(heading,"Chat Studio",25);genTitle.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));Button change=button(heading,"種類を変更",v->showPage("gen"));change.setTextSize(12);change.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));genHint=caption(p,"");genHint.setVisibility(View.GONE);
+        LinearLayout tabs=row();p.addView(tabs);tabs.setVisibility(View.GONE);modeText=button(tabs,"文章",v->openMode(false));modeImage=button(tabs,"画像",v->openMode(true));LinearLayout.LayoutParams mt=new LinearLayout.LayoutParams(0,-2,1);mt.rightMargin=dp(5);mt.bottomMargin=dp(12);modeText.setLayoutParams(mt);LinearLayout.LayoutParams mi=new LinearLayout.LayoutParams(0,-2,1);mi.leftMargin=dp(5);mi.bottomMargin=dp(12);modeImage.setLayoutParams(mi);
+        workBody=column();p.addView(workBody);LinearLayout mc=card(workBody,0xffffffff);workModelCard=mc;caption(mc,"モデル");model=field(mc,"Hugging Face モデル ID",textModel);model.setVisibility(View.GONE);modelPicker=button(mc,textModel,v->chooseModel());modelPicker.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        workResultCard=column();workBody.addView(workResultCard);chatHistory=label(workResultCard,"",14);chatHistory.setTextIsSelectable(true);chatHistory.setVisibility(View.GONE);
+        LinearLayout pc=card(workBody,0xffffffff);workPromptCard=pc;prompt=field(pc,"メッセージを入力","");prompt.setMinLines(3);
         textOptions=column();pc.addView(textOptions);Button advanced=button(textOptions,"詳細設定　⌄",v->{});LinearLayout ta=column();ta.setVisibility(View.GONE);textOptions.addView(ta);advanced.setOnClickListener(v->ta.setVisibility(ta.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
         systemPrompt=field(ta,"システムプロンプト（任意）","");temp=numeric(ta,"Temperature","0.7",true);tokens=numeric(ta,"最大生成トークン","512",false);button(ta,"会話をリセット",v->{if(executing)return;conversationReset();output.setText("");});
         LinearLayout imageGroup=column();pc.addView(imageGroup);imageOptions=imageGroup;LinearLayout ia=column();ia.setVisibility(View.GONE);button(imageGroup,"詳細設定　⌄",v->ia.setVisibility(ia.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));imageGroup.addView(ia);negative=field(ia,"ネガティブプロンプト（任意）","");LinearLayout sizes=row();ia.addView(sizes);LinearLayout wl=column(),hl=column();sizes.setGravity(Gravity.TOP);LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.rightMargin=dp(6);sizes.addView(wl,wp);sizes.addView(hl,new LinearLayout.LayoutParams(0,-2,1));width=numeric(wl,"幅","512",false);height=numeric(hl,"高さ","512",false);steps=numeric(ia,"Steps","4",false);cfg=numeric(ia,"CFG","0.0",true);seed=numeric(ia,"Seed（-1 = Random）","-1",false);button(ia,"推奨設定に戻す",v->{defaultImageSettings(model.getText().toString());saveImageSettings(model.getText().toString());});
         text=button(pc,"送信　↑",v->generate(false));primary(text);picture=button(pc,"生成する",v->generate(true));accent(picture,PURPLE);
-        phase=caption(p,"");phase.setVisibility(View.GONE);output=label(p,"",16);output.setTextIsSelectable(true);output.setVisibility(View.GONE);output.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){output.setVisibility(s.length()==0?View.GONE:View.VISIBLE);}public void afterTextChanged(android.text.Editable e){}});image=new ImageView(this);image.setAdjustViewBounds(true);image.setVisibility(View.GONE);p.addView(image,new LinearLayout.LayoutParams(-1,-2));saveImage=button(p,"画像を端末に保存",v->saveCurrentImage());saveImage.setVisibility(View.GONE);button(p,"実行ログ",v->showLogs());setMode(false);
+        phase=caption(workResultCard,"");phase.setVisibility(View.GONE);output=label(workResultCard,"",16);output.setTextIsSelectable(true);output.setVisibility(View.GONE);output.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){output.setVisibility(s.length()==0?View.GONE:View.VISIBLE);}public void afterTextChanged(android.text.Editable e){}});image=new ImageView(this);image.setAdjustViewBounds(true);image.setVisibility(View.GONE);workResultCard.addView(image,new LinearLayout.LayoutParams(-1,-2));LinearLayout resultActions=row();workResultCard.addView(resultActions);saveImage=button(resultActions,"画像を保存",v->saveCurrentImage());saveImage.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));saveImage.setVisibility(View.GONE);animateImage=button(resultActions,"動画にする",v->animateCurrentImage());animateImage.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));animateImage.setVisibility(View.GONE);button(p,"実行ログ",v->showLogs());setMode(false);
     }
     private void setMode(boolean pic){
-        imageMode=pic;genTitle.setText(pic?"画像生成":"文章生成");styleModeTabs();
+        imageMode=pic;genTitle.setText(pic?"Image Studio":"Chat Studio");styleModeTabs();workBody.removeView(workResultCard);workBody.addView(workResultCard,pic?workBody.getChildCount():1);
         model.setText(pic?imageModel:textModel);modelPicker.setText(shortModel(model.getText().toString())+"　⌄");if(pic)restoreImageSettings(imageModel);prompt.setText(pic?imageDraft:textDraft);prompt.setHint(pic?"生成したい画像を説明":"メッセージを入力");textOptions.setVisibility(pic?View.GONE:View.VISIBLE);imageOptions.setVisibility(pic?View.VISIBLE:View.GONE);text.setVisibility(pic?View.GONE:View.VISIBLE);picture.setVisibility(pic?View.VISIBLE:View.GONE);chatHistory.setVisibility(!pic&&conversation.length()>0?View.VISIBLE:View.GONE);
     }
     private String shortModel(String id){int sep=id.indexOf("::");if(sep>=0)return shortModel(id.substring(0,sep))+" / "+id.substring(sep+2);int slash=id.lastIndexOf('/');return slash>=0?id.substring(slash+1):id;}
@@ -289,9 +303,116 @@ public class MainActivity extends Activity {
     private void selectModel(String id){if(imageMode)saveImageSettings(model.getText().toString().trim());model.setText(id);modelPicker.setText(shortModel(id)+"　⌄");if(imageMode)restoreImageSettings(id);rememberDraft();}
     private void chooseModel(){if(executing||busy||authPending||gpuDialog)return;String[] ids=models(imageMode).toArray(new String[0]);String[] names=new String[ids.length+1];for(int i=0;i<ids.length;i++)names[i]=shortModel(ids[i]);names[ids.length]="モデルを探す・追加";new AlertDialog.Builder(this).setTitle("モデルを選択").setItems(names,(d,i)->{if(i==ids.length){libraryImages=imageMode;showPage("library");}else selectModel(ids[i]);}).setNegativeButton("取消",null).show();}
     private void rememberDraft(){if(imageMode){imageModel=model.getText().toString().trim();imageDraft=prompt.getText().toString();saveImageSettings(imageModel);}else{textModel=model.getText().toString().trim();textDraft=prompt.getText().toString();}getPreferences(0).edit().putString("textModel",textModel).putString("imageModel",imageModel).apply();}
-    private void openMode(boolean pic){if(pic!=imageMode){if(executing||busy||authPending||gpuDialog){toast("処理中は生成モードを変更できません");showPage("gen");return;}rememberDraft();setMode(pic);output.setText("");image.setImageDrawable(null);image.setVisibility(View.GONE);hasImage=false;saveImage.setVisibility(View.GONE);}showPage("gen");}
-    private void showPage(String key){boolean changed=!key.equals(currentPage);if(changed){View focus=getCurrentFocus();if(focus!=null){((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(focus.getWindowToken(),0);focus.clearFocus();}if(shellRoot!=null)shellRoot.requestFocus();}currentPage=key;for(Map.Entry<String,View> e:pages.entrySet())e.getValue().setVisibility(e.getKey().equals(key)?View.VISIBLE:View.GONE);for(Map.Entry<String,Button> e:nav.entrySet()){boolean selected=e.getKey().equals(key);e.getValue().setTextColor(selected?GREEN:MUTED);e.getValue().setBackground(round(selected?0xffe9efff:0xffffffff,13,0));}if(changed&&pages.get(key) instanceof ScrollView){ScrollView sv=(ScrollView)pages.get(key);sv.post(()->sv.scrollTo(0,0));}if("library".equals(key))renderLibrary();if("runtime".equals(key))refreshRuntimeInfo();}
+    private boolean workspaceLocked(){return executing||busy||authPending||gpuDialog||storageBusy||queuedCode!=null;}
+    private void openMode(boolean pic){if(videoMode||pic!=imageMode){if(workspaceLocked()){toast("処理中は生成モードを変更できません");showPage(videoMode?"video":"work");return;}if(!videoMode)rememberDraft();videoMode=false;if(pic!=imageMode){setMode(pic);output.setText("");image.setImageDrawable(null);image.setVisibility(View.GONE);hasImage=false;saveImage.setVisibility(View.GONE);animateImage.setVisibility(View.GONE);}}showPage("work");}
+    private void openVideo(){if(!videoMode&&workspaceLocked()){toast("処理中は生成モードを変更できません");showPage("work");return;}if(!videoMode)rememberDraft();videoMode=true;showPage("video");}
+    private void animateCurrentImage(){if(workspaceLocked()||!(image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable))return;Bitmap source=((android.graphics.drawable.BitmapDrawable)image.getDrawable()).getBitmap();setVideoSource(source);videoFromImage=true;videoModel=LTX;renderVideoMode();openVideo();}
+    private void showPage(String key){boolean changed=!key.equals(currentPage);if(changed){View focus=getCurrentFocus();if(focus!=null){((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(focus.getWindowToken(),0);focus.clearFocus();}if(shellRoot!=null)shellRoot.requestFocus();}currentPage=key;for(Map.Entry<String,View> e:pages.entrySet())e.getValue().setVisibility(e.getKey().equals(key)?View.VISIBLE:View.GONE);for(Map.Entry<String,Button> e:nav.entrySet()){boolean selected=e.getKey().equals(key)||("gen".equals(e.getKey())&&("work".equals(key)||"video".equals(key)));e.getValue().setTextColor(selected?GREEN:MUTED);e.getValue().setBackground(round(selected?0xffe9efff:0xffffffff,13,0));}if(videoView!=null&&!"video".equals(key)&&videoView.isPlaying())videoView.pause();if(changed&&pages.get(key) instanceof ScrollView){ScrollView sv=(ScrollView)pages.get(key);sv.post(()->sv.scrollTo(0,0));}if("library".equals(key))renderLibrary();if("runtime".equals(key))refreshRuntimeInfo();}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    private void buildVideo(){
+        LinearLayout p=page("video");LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);p.addView(header);
+        TextView title=title(header,"Video Studio",25);title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));Button back=button(header,"種類を変更",v->showPage("gen"));back.setTextSize(12);back.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout mc=card(p,0xfffff4ef);caption(mc,"生成方式");videoType=button(mc,"文章から動画",v->new AlertDialog.Builder(this).setTitle("動画の作り方").setItems(new String[]{"文章から動画","画像から動画"},(d,i)->{videoFromImage=i==1;if(videoFromImage)videoModel=LTX;renderVideoMode();}).show());
+        videoModelButton=button(mc,"",v->chooseVideoModel());videoHint=caption(mc,"");
+        videoSourceGroup=column();mc.addView(videoSourceGroup);videoSourcePreview=new ImageView(this);videoSourcePreview.setAdjustViewBounds(true);videoSourcePreview.setMaxHeight(dp(220));videoSourcePreview.setVisibility(View.GONE);videoSourceGroup.addView(videoSourcePreview,new LinearLayout.LayoutParams(-1,-2));
+        videoImageButton=button(videoSourceGroup,"開始画像を選択",v->{if(workspaceLocked())return;Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(pick,VIDEO_PICK);}catch(Exception e){toast("画像選択を開けません");}});
+        LinearLayout pc=card(p,BG);caption(pc,"プロンプト");videoPrompt=field(pc,"動き・カメラ・場面を説明","");videoPrompt.setMinLines(3);
+        LinearLayout params=column();pc.addView(params);LinearLayout dimensions=row();params.addView(dimensions);LinearLayout a=column(),b=column();dimensions.addView(a,new LinearLayout.LayoutParams(0,-2,1));dimensions.addView(b,new LinearLayout.LayoutParams(0,-2,1));videoWidth=numeric(a,"幅","512",false);videoHeight=numeric(b,"高さ","320",false);
+        LinearLayout length=row();params.addView(length);LinearLayout l=column(),r=column();length.addView(l,new LinearLayout.LayoutParams(0,-2,1));length.addView(r,new LinearLayout.LayoutParams(0,-2,1));videoFrames=numeric(l,"フレーム数","33",false);videoFps=numeric(r,"FPS","16",false);
+        LinearLayout advanced=column();advanced.setVisibility(View.GONE);button(pc,"詳細設定　⌄",v->advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));pc.addView(advanced);
+        videoNegative=field(advanced,"ネガティブプロンプト（任意）","");videoSteps=numeric(advanced,"Steps","20",false);videoCfg=numeric(advanced,"CFG","5.0",true);videoSeed=numeric(advanced,"Seed（-1 = Random）","-1",false);
+        videoGenerate=button(pc,"動画を生成",v->generateVideo());accent(videoGenerate,VIDEO_ORANGE);
+        LinearLayout result=card(p,BG);title(result,"生成結果",17);videoResultInfo=caption(result,"生成した動画がここに表示されます");videoView=new VideoView(this);videoView.setVisibility(View.GONE);result.addView(videoView,new LinearLayout.LayoutParams(-1,dp(230)));
+        videoPlay=button(result,"再生 / 一時停止",v->{if(videoFile==null)return;if(videoView.isPlaying())videoView.pause();else videoView.start();});videoPlay.setVisibility(View.GONE);
+        videoSave=button(result,"MP4を端末に保存",v->saveCurrentVideo());videoSave.setVisibility(View.GONE);button(p,"実行ログ",v->showLogs());
+        renderVideoMode();
+        String previous=getPreferences(0).getString("lastVideo","");if(previous.matches("studio-video-[a-f0-9-]+\\.mp4")){File file=new File(getFilesDir(),previous);if(file.isFile())showVideo(file);}
+    }
+    private void renderVideoMode(){
+        videoType.setText(videoFromImage?"画像から動画　⌄":"文章から動画　⌄");
+        if(videoFromImage)videoModel=LTX;
+        videoModelButton.setText((WAN.equals(videoModel)?"Wan 2.1 · 1.3B":"LTX-Video · 2B")+"　⌄");
+        videoSourceGroup.setVisibility(videoFromImage?View.VISIBLE:View.GONE);
+        videoHint.setText(WAN.equals(videoModel)?"軽量な文章→動画 · 16fps推奨":"文章 / 画像→動画 · CPUオフロード対応");
+    }
+    private void chooseVideoModel(){
+        if(workspaceLocked())return;
+        String[] ids=videoFromImage?new String[]{LTX}:new String[]{WAN,LTX};String[] labels=videoFromImage?new String[]{"LTX-Video · 2B"}:new String[]{"Wan 2.1 · 1.3B","LTX-Video · 2B"};
+        new AlertDialog.Builder(this).setTitle("動画モデル").setItems(labels,(d,i)->{videoModel=ids[i];videoCfg.setText(WAN.equals(videoModel)?"5.0":"3.0");videoFps.setText(WAN.equals(videoModel)?"16":"24");renderVideoMode();}).setNegativeButton("取消",null).show();
+    }
+    private void setVideoSource(Bitmap original){
+        int w=original.getWidth(),h=original.getHeight();float ratio=Math.min(1f,1024f/Math.max(w,h));
+        videoSource=Bitmap.createScaledBitmap(original,Math.max(1,Math.round(w*ratio)),Math.max(1,Math.round(h*ratio)),true);
+        videoSourcePreview.setImageBitmap(videoSource);videoSourcePreview.setVisibility(View.VISIBLE);videoImageButton.setText("開始画像を変更");
+    }
+    private void loadVideoSource(android.net.Uri uri){
+        if(workspaceLocked())return;
+        catalog.execute(()->{try{
+            BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;try(InputStream in=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(in,null,opts);}
+            int sample=1;while(Math.max(opts.outWidth,opts.outHeight)/sample>2048)sample*=2;
+            opts.inJustDecodeBounds=false;opts.inSampleSize=sample;
+            Bitmap bmp;try(InputStream in=getContentResolver().openInputStream(uri)){bmp=BitmapFactory.decodeStream(in,null,opts);}
+            if(bmp==null)throw new IOException("画像形式を読み込めません");
+            ui(()->{if(!isDestroyed()&&!workspaceLocked())setVideoSource(bmp);});
+        }catch(Exception e){ui(()->toast("画像読み込み失敗: "+e.getMessage()));}});
+    }
+    private void generateVideo(){
+        if(workspaceLocked()||!videoMode)return;
+        if(!getPreferences(0).getString(PENDING,"").isEmpty()&&!runtime.isEmpty()){if(token.isEmpty())authorize();else if(!resumePending())toast("前回の生成を確認するかGPUを解放してください");return;}
+        if(uncertain){toast("GPUを解放してから再試行してください");showPage("runtime");return;}
+        try{
+            String p=videoPrompt.getText().toString().trim();if(p.isEmpty())throw new IllegalArgumentException("プロンプトを入力してください");
+            int w=Integer.parseInt(videoWidth.getText().toString()),h=Integer.parseInt(videoHeight.getText().toString()),frames=Integer.parseInt(videoFrames.getText().toString()),fps=Integer.parseInt(videoFps.getText().toString()),steps=Integer.parseInt(videoSteps.getText().toString());
+            double cfg=Double.parseDouble(videoCfg.getText().toString());long seed=Long.parseLong(videoSeed.getText().toString());
+            boolean wan=WAN.equals(videoModel),i2v=videoFromImage;
+            int stride=wan?4:8;
+            if(w<256||h<256||w>832||h>832||w%32!=0||h%32!=0||frames<9||frames>81||(frames-1)%stride!=0||fps<8||fps>30||steps<1||steps>60||!Double.isFinite(cfg)||cfg<1||cfg>12||seed< -1)throw new IllegalArgumentException("幅・高さ256〜832（32の倍数）、フレーム9〜81（"+stride+"n+1）、FPS8〜30、Steps1〜60、CFG1〜12");
+            if(i2v&&videoSource==null)throw new IllegalArgumentException("開始画像を選択してください");
+            String encoded="";if(i2v){ByteArrayOutputStream out=new ByteArrayOutputStream();videoSource.compress(Bitmap.CompressFormat.JPEG,88,out);encoded=android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);}
+            String file="studio-video-"+UUID.randomUUID()+".mp4";
+            String head="import torch,gc,base64,io,os\nfrom PIL import Image, ImageOps\nfrom diffusers.utils import export_to_video\nassert torch.cuda.is_available(), 'GPU unavailable'\nmodel_id="+pythonText(videoModel)+"\nmode='"+(i2v?"i2v":"t2v")+"'\n";
+            String code=head+"def studio_make_video():\n    global studio_loaded,studio_video_pipe\n    key=('video',model_id,mode)\n    if globals().get('studio_loaded')!=key or 'studio_video_pipe' not in globals():\n        for name in ('studio_model','studio_pipe','tok','studio_video_pipe'): globals().pop(name,None)\n        studio_loaded=None\n        gc.collect(); torch.cuda.empty_cache()\n        print('STUDIO_STAGE:動画モデルをダウンロード・読み込み中…',flush=True)\n        dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16\n        if "+(wan?"True":"False")+":\n            from diffusers import WanPipeline,AutoencoderKLWan\n            vae=AutoencoderKLWan.from_pretrained(model_id,subfolder='vae',torch_dtype=torch.float32,token=False)\n            studio_video_pipe=WanPipeline.from_pretrained(model_id,vae=vae,torch_dtype=dtype,use_safetensors=True,token=False)\n        else:\n            from diffusers import LTXPipeline,LTXImageToVideoPipeline\n            cls=LTXImageToVideoPipeline if mode=='i2v' else LTXPipeline\n            studio_video_pipe=cls.from_pretrained(model_id,torch_dtype=dtype,use_safetensors=True,token=False)\n        studio_video_pipe.enable_model_cpu_offload()\n        if hasattr(studio_video_pipe.vae,'enable_tiling'): studio_video_pipe.vae.enable_tiling()\n        studio_loaded=key\n    def progress(pipe,step,timestep,values):\n        print('STUDIO_STAGE:動画生成 '+str(step+1)+'/"+steps+"',flush=True)\n        return values\n    args=dict(prompt="+pythonText(p)+",negative_prompt="+pythonText(videoNegative.getText().toString())+",width="+w+",height="+h+",num_frames="+frames+",num_inference_steps="+steps+",guidance_scale="+cfg+",callback_on_step_end=progress)\n    if mode=='i2v':\n        source=Image.open(io.BytesIO(base64.b64decode("+pythonText(encoded)+"))).convert('RGB')\n        args['image']=ImageOps.fit(source,("+w+","+h+"))\n    if "+(wan?"False":"True")+": args['frame_rate']="+fps+"\n    if "+seed+">=0: args['generator']=torch.Generator(device='cpu').manual_seed("+seed+")\n    print('STUDIO_STAGE:GPUで動画を生成中…',flush=True)\n    with torch.inference_mode(): frames=studio_video_pipe(**args).frames[0]\n    print('STUDIO_STAGE:MP4に変換中…',flush=True)\n    export_to_video(frames,'"+file+"',fps="+fps+")\n    size=os.path.getsize('"+file+"')\n    if size<=0: raise IOError('MP4 export failed')\n    return {'kind':'video','file':'"+file+"','size':size}\nstudio_result=studio_make_video()\n";
+            chatPending=false;note("Video: "+videoModel+" | "+w+"x"+h+" "+frames+" frames @ "+fps+"fps | steps="+steps);
+            launchGeneration(code);
+        }catch(Exception e){toast(String.valueOf(e.getMessage()));}
+    }
+    private void showVideo(File file){
+        videoFile=file;videoView.setVisibility(View.VISIBLE);videoView.setVideoPath(file.getAbsolutePath());videoView.setOnPreparedListener(mp->{mp.setLooping(false);videoView.seekTo(1);});
+        videoPlay.setVisibility(View.VISIBLE);videoSave.setVisibility(View.VISIBLE);videoResultInfo.setText("MP4 · "+String.format(Locale.US,"%.1f MB",file.length()/1000000d));
+    }
+    private void saveCurrentVideo(){
+        File src=videoFile;if(src==null||!src.isFile())return;
+        catalog.execute(()->{android.net.Uri uri=null;try{
+            if(Build.VERSION.SDK_INT<29)throw new IOException("Android 10以上が必要です");
+            ContentValues cv=new ContentValues();cv.put(android.provider.MediaStore.Video.Media.DISPLAY_NAME,"Colab-"+System.currentTimeMillis()+".mp4");cv.put(android.provider.MediaStore.Video.Media.MIME_TYPE,"video/mp4");cv.put(android.provider.MediaStore.Video.Media.RELATIVE_PATH,"Movies/Colab Studio");cv.put(android.provider.MediaStore.Video.Media.IS_PENDING,1);
+            uri=getContentResolver().insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,cv);if(uri==null)throw new IOException("保存先なし");
+            try(InputStream in=new FileInputStream(src);OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null)throw new IOException("保存先なし");byte[] data=new byte[65536];int n;while((n=in.read(data))!=-1)out.write(data,0,n);}
+            cv.clear();cv.put(android.provider.MediaStore.Video.Media.IS_PENDING,0);getContentResolver().update(uri,cv,null,null);ui(()->toast("動画を保存しました"));
+        }catch(Exception e){if(uri!=null)getContentResolver().delete(uri,null,null);ui(()->toast("動画保存失敗: "+e.getMessage()));}});
+    }
+    private File recoverVideo(long gen,JSONObject conn,JSONObject result)throws Exception{
+        String name=result.getString("file");long size=result.getLong("size");
+        if(!name.matches("studio-video-[a-f0-9-]+\\.mp4")||size<1||size>250L*1024*1024)throw new IOException("動画ファイル情報が無効です");
+        File file=new File(getFilesDir(),name),tmp=new File(getFilesDir(),name+".part");
+        if(file.isFile()&&file.length()==size)return file;
+        state("生成した動画を受信中…");
+        try{
+            boolean received=false;
+            for(String prefix:new String[]{"/files/","/files/content/"}){
+                try(Response response=http.newCall(proxy(conn,prefix+name).build()).execute()){
+                    if(!response.isSuccessful()||response.body()==null){if(response.code()==404)continue;throw new IOException("MP4 HTTP "+response.code());}
+                    try(InputStream in=response.body().byteStream();OutputStream out=new FileOutputStream(tmp)){
+                        byte[] buffer=new byte[65536];long total=0;int n;while((n=in.read(buffer))!=-1){if(!active(gen))throw new IOException("動画受信中断");total+=n;if(total>size)throw new IOException("動画サイズ不一致");out.write(buffer,0,n);}
+                    }
+                    if(tmp.length()!=size)throw new IOException("動画サイズ不一致");received=true;break;
+                }
+            }
+            if(!received){if(size>24L*1024*1024)throw new IOException("MP4直接取得失敗");JSONObject content;try{content=request(proxy(conn,"/api/contents/"+name+"?type=file&format=base64&content=1"),"GET",null);}catch(IOException e){if(!String.valueOf(e.getMessage()).startsWith("HTTP 404"))throw e;content=request(proxy(conn,"/api/contents/content/"+name+"?type=file&format=base64&content=1"),"GET",null);}byte[] bytes=android.util.Base64.decode(content.getString("content"),android.util.Base64.DEFAULT);if(bytes.length!=size)throw new IOException("動画サイズ不一致");try(OutputStream out=new FileOutputStream(tmp)){out.write(bytes);}}
+            if(!active(gen)||!tmp.renameTo(file))throw new IOException("動画保存失敗");
+            return file;
+        }finally{if(tmp.exists())tmp.delete();}
+    }
+    private void deliverVideo(long gen,File file){ui(()->{if(gen!=generation)return;String old=getPreferences(0).getString("lastVideo","");getPreferences(0).edit().putString("lastVideo",file.getName()).apply();showVideo(file);if(!old.equals(file.getName())&&old.matches("studio-video-[a-f0-9-]+\\.mp4")){new File(getFilesDir(),old).delete();}});}
     private void buildLibrary(){
         LinearLayout p=page("library");title(p,"モデル",25);caption(p,"Hugging Face");
         libraryType=button(p,"文章モデル",v->{libraryImages=!libraryImages;renderLibrary();});search=field(p,"モデル名・キーワード・owner/model","");button(p,"検索",v->searchModels());button(p,"IDで追加",v->{String id=search.getText().toString().trim();if(validModel(id)&&(libraryImages||!id.contains("::"))){addModel(id,libraryImages);renderLibrary();}else toast("owner/model または画像モデルの owner/model::file.safetensors");});
@@ -472,7 +593,7 @@ public class MainActivity extends Activity {
         button(advanced,"生成通知を許可",v->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},240);else toast("通知は許可済みです");});refresh=button(advanced,"GPU候補を更新",v->loadSpecs());test=button(advanced,"GPU接続テスト",v->execute("import torch\nprint(torch.__version__)\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"));
         project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",DEFAULT_PROJECT));manual=field(advanced,"テスト用 OAuth アクセストークン","");manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return;token=manual.getText().toString().trim();manual.setText("");resetBalance();loadBalance(false);loadSpecs();});TextView cert=caption(advanced,"パッケージ: "+getPackageName()+"\nSHA-1: "+certificateSha1());cert.setTextIsSelectable(true);
-        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 30");
+        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 31");
     }
     private void refreshRuntimeInfo(){if(homePlan==null||runtimeInfo==null)return;if(gpuPolicyButton!=null){gpuPolicyButton.setText("自動選択："+gpuPolicyNames[gpuPolicy]+"　⌄");releasePolicyButton.setText("解放："+releasePolicyName()+"　⌄");enabled(gpuPolicyButton,!busy&&!executing&&!gpuDialog);enabled(releasePolicyButton,!busy&&!executing&&!gpuDialog);}if(connectionMode!=null){connectionMode.setText("接続方式："+(useSessionApi?"Colabセッション":"公開API")+"　⌄");connectionMode.setVisibility(runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(connectionMode,!busy&&!executing&&!authPending&&runtime.isEmpty());}homePlan.setText(token.isEmpty()?"未認証":plan);String elapsed=runtimeStart>0?String.format(Locale.US," · %02d:%02d",Math.max(0,System.currentTimeMillis()-runtimeStart)/60000,(Math.max(0,System.currentTimeMillis()-runtimeStart)/1000)%60):"";String s=runtime.isEmpty()?"未接続":(activeGpu.isEmpty()?"接続状態を確認":activeGpu.replace(" / SHAPE_STANDARD","").replace(" / SHAPE_HIGHMEM"," High RAM"))+elapsed;if(busy&&!runtime.isEmpty()&&runtimeStart==0)s="起動確認中";else if(uncertain&&!runtime.isEmpty())s="状態未確認";homeGpu.setText(s);String idleInfo="";if(!runtime.isEmpty()&&!executing&&!busy&&!uncertain&&idleSince>0&&releasePolicy>=0){long left=Math.max(0,idleDelay()- (SystemClock.elapsedRealtime()-idleSince));idleInfo=String.format(Locale.US,"\n自動解放まで %d:%02d",left/60000,left/1000%60);}runtimeInfo.setText(s+idleInfo);homeConnect.setText(token.isEmpty()?"Googleでログイン":runtime.isEmpty()?"GPUを選ぶ":"GPU管理");quickGpu.setText(runtime.isEmpty()?"GPU":busy?"処理中":token.isEmpty()?"GPU確認":"GPU解放");}
     private void chooseGpuPolicy(){new AlertDialog.Builder(this).setTitle("GPU自動選択").setSingleChoiceItems(gpuPolicyNames,gpuPolicy,(d,i)->{gpuPolicy=i;getPreferences(0).edit().putInt("gpuPolicy",i).apply();refreshRuntimeInfo();d.dismiss();}).setNegativeButton("取消",null).show();}
@@ -488,7 +609,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){if(uri!=null)getContentResolver().delete(uri,null,null);ui(()->toast("画像保存に失敗しました"));}});}
     private void conversationReset(){while(conversation.length()>0)conversation.remove(conversation.length()-1);chatModel="";chatSystem="";chatHistory.setText("");chatHistory.setVisibility(View.GONE);}
     private void deliverText(long gen,String value){ui(()->{if(gen!=generation||deliveredGen==gen)return;deliveredGen=gen;output.setText(value);if(chatPending){try{conversation.put(obj("role","user","content",pendingPrompt));conversation.put(obj("role","assistant","content",value));while(conversation.length()>20){conversation.remove(0);conversation.remove(0);}StringBuilder sb=new StringBuilder();for(int n=0;n<conversation.length()-1;n++){JSONObject m=conversation.getJSONObject(n);sb.append(m.optString("role").equals("user")?"あなた\n":"AI\n").append(m.optString("content")).append("\n\n");}chatHistory.setText(sb.toString().trim());chatHistory.setVisibility(View.VISIBLE);chatPending=false;prompt.setText("");}catch(Exception ignored){}}});}
-    private void deliverImage(long gen,Bitmap bmp){ui(()->{if(gen!=generation)return;output.setText("");image.setImageBitmap(bmp);image.setVisibility(View.VISIBLE);hasImage=true;saveImage.setVisibility(View.VISIBLE);});}
+    private void deliverImage(long gen,Bitmap bmp){ui(()->{if(gen!=generation)return;output.setText("");image.setImageBitmap(bmp);image.setVisibility(View.VISIBLE);hasImage=true;saveImage.setVisibility(View.VISIBLE);animateImage.setVisibility(View.VISIBLE);});}
     private void ui(Runnable r){runOnUiThread(r);}
     private String redactLog(String value){
         String s=value==null?"":value;
@@ -521,7 +642,7 @@ public class MainActivity extends Activity {
         AlertDialog d=new AlertDialog.Builder(this).setTitle("実行ログ").setView(content).setPositiveButton("閉じる",null).create();d.setOnDismissListener(v->{if(dialogLog==viewer)dialogLog=null;});d.show();scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
     }
     private void state(String s){ui(()->{status.setText(s);if(phase!=null)phase.setVisibility(View.GONE);refreshRuntimeInfo();});}
-    private void update(){ui(()->{boolean idle=!busy&&!executing&&!authPending&&!gpuDialog&&!storageBusy,auth=!token.isEmpty();enabled(connect,idle);connect.setVisibility(auth?View.GONE:View.VISIBLE);enabled(refresh,idle&&auth);enabled(create,idle&&auth&&runtime.isEmpty()&&!specs.isEmpty());create.setVisibility(auth&&runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(release,!busy&&auth&&!runtime.isEmpty());release.setVisibility(!runtime.isEmpty()&&auth?View.VISIBLE:View.GONE);enabled(test,idle&&auth&&!runtime.isEmpty()&&!uncertain);enabled(text,idle);enabled(picture,idle);enabled(homeConnect,idle);enabled(modelPicker,idle);prompt.setEnabled(idle);enabled(quickGpu,!busy&&!authPending);refreshRuntimeInfo();renderBalance();});}
+    private void update(){ui(()->{boolean idle=!busy&&!executing&&!authPending&&!gpuDialog&&!storageBusy,auth=!token.isEmpty();enabled(connect,idle);connect.setVisibility(auth?View.GONE:View.VISIBLE);enabled(refresh,idle&&auth);enabled(create,idle&&auth&&runtime.isEmpty()&&!specs.isEmpty());create.setVisibility(auth&&runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(release,!busy&&auth&&!runtime.isEmpty());release.setVisibility(!runtime.isEmpty()&&auth?View.VISIBLE:View.GONE);enabled(test,idle&&auth&&!runtime.isEmpty()&&!uncertain);enabled(text,idle);enabled(picture,idle);enabled(homeConnect,idle);enabled(modelPicker,idle);prompt.setEnabled(idle);enabled(quickGpu,!busy&&!authPending);if(videoGenerate!=null){enabled(videoGenerate,idle);enabled(videoType,idle);enabled(videoModelButton,idle);enabled(videoImageButton,idle);enabled(animateImage,idle&&hasImage);}refreshRuntimeInfo();renderBalance();});}
     private String certificateSha1(){
         try{
             android.content.pm.Signature[] sig=getPackageManager().getPackageInfo(getPackageName(),android.content.pm.PackageManager.GET_SIGNATURES).signatures;
@@ -557,6 +678,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
+        if(req==VIDEO_PICK){if(res==RESULT_OK&&data!=null&&data.getData()!=null)loadVideoSource(data.getData());return;}
         if(req==SAVE_CHECKPOINT||req==OPEN_CHECKPOINT){handleCheckpointResult(req,res,data);return;}
         if(req!=101)return;
         if(data==null){authError("Googleの認可画面から結果データが返りませんでした (resultCode="+res+")。キャンセル、またはOAuth設定の問題が考えられます。");return;}
@@ -790,7 +912,7 @@ public class MainActivity extends Activity {
         if(!active(gen))return false;
         executing=false;
         if(!s.startsWith("結果未確認"))clearPending();
-        ui(()->{if(gen!=generation)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);state(s);update();refreshAfterWork();if(uncertain||!getPreferences(0).getString(PENDING,"").isEmpty()){stopTransfer();return;}armIdle();if(releasePolicy==0&&(s.startsWith("実行完了")||s.startsWith("画像生成完了")||s.startsWith("実行失敗")))clock.postDelayed(()->{if(gen==generation&&!executing&&!busy&&!runtime.isEmpty()&&releasePolicy==0)releaseRuntime();},1200);});
+        ui(()->{if(gen!=generation)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);state(s);update();refreshAfterWork();if(uncertain||!getPreferences(0).getString(PENDING,"").isEmpty()){stopTransfer();return;}armIdle();if(releasePolicy==0&&(s.startsWith("実行完了")||s.startsWith("画像生成完了")||s.startsWith("動画生成完了")||s.startsWith("実行失敗")))clock.postDelayed(()->{if(gen==generation&&!executing&&!busy&&!runtime.isEmpty()&&releasePolicy==0)releaseRuntime();},1200);});
         return true;
     }
     public static class TransferService extends Service {
@@ -817,14 +939,14 @@ public class MainActivity extends Activity {
     }
     private void clearPending(){getPreferences(0).edit().remove(PENDING).commit();}
     private void markPending(String target,String file){
-        try{getPreferences(0).edit().putString(PENDING,obj("runtime",target,"file",file,"started",System.currentTimeMillis(),"image",imageMode).toString()).commit();}catch(Exception e){note("復旧情報の保存失敗");}
+        try{getPreferences(0).edit().putString(PENDING,obj("runtime",target,"file",file,"started",System.currentTimeMillis(),"image",imageMode,"video",videoJob).toString()).commit();}catch(Exception e){note("復旧情報の保存失敗");}
     }
     private boolean resumePending(){
         if(executing||busy||uncertain||token.isEmpty())return false;
         String raw=getPreferences(0).getString(PENDING,"");if(raw.isEmpty())return false;
         try{JSONObject p=new JSONObject(raw);String target=p.getString("runtime"),file=p.getString("file");if(!runtime.equals(target)||runtime.isEmpty()||!file.matches("studio-result-[a-f0-9-]+\\.json")){clearPending();return false;}
-            long age=Math.max(0,System.currentTimeMillis()-p.getLong("started"));if(age>TimeUnit.MINUTES.toMillis(30)){uncertain=true;queuedCode=null;state("前回の生成が未確認 · GPUを解放してください");update();return true;}
-            queuedCode=null;chatPending=false;openMode(p.optBoolean("image"));beginTransfer();executing=true;recoveryNotice=true;long gen=++generation;state("前回の生成結果を確認中…");update();long start=SystemClock.elapsedRealtime()-age;recovery.execute(()->recoverResult(gen,target,file,start));return true;
+            long age=Math.max(0,System.currentTimeMillis()-p.getLong("started"));if(age>TimeUnit.MINUTES.toMillis(p.optBoolean("video")?60:30)){uncertain=true;queuedCode=null;state("前回の生成が未確認 · GPUを解放してください");update();return true;}
+            queuedCode=null;chatPending=false;if(p.optBoolean("video"))openVideo();else openMode(p.optBoolean("image"));videoJob=p.optBoolean("video");beginTransfer();executing=true;recoveryNotice=true;long gen=++generation;state("前回の生成結果を確認中…");update();long start=SystemClock.elapsedRealtime()-age;recovery.execute(()->recoverResult(gen,target,file,start));return true;
         }catch(Exception e){note("前回の生成の復旧に失敗: "+e.getClass().getSimpleName());return false;}
     }
     private String persistedCode(String code,String file){
@@ -842,9 +964,9 @@ public class MainActivity extends Activity {
     }
     private void recoverResult(long gen,String target,String file,long start){
         if(!active(gen))return;
-        if(SystemClock.elapsedRealtime()-start>TimeUnit.MINUTES.toMillis(30)){
+        if(SystemClock.elapsedRealtime()-start>TimeUnit.MINUTES.toMillis(videoJob?60:30)){
             uncertain=true;
-            note("30分以内に生成結果を確認できませんでした。処理が残っている可能性があるため、再試行前にランタイムを解放してください。");
+            note("制限時間内に生成結果を確認できませんでした。処理が残っている可能性があるため、再試行前にランタイムを解放してください。");
             if(finish(gen,"結果未確認 · ランタイムを解放してください")){WebSocket ws=socket;if(ws!=null)ws.cancel();}
             return;
         }
@@ -861,6 +983,8 @@ public class MainActivity extends Activity {
                 Bitmap bmp=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
                 if(bmp==null)throw new IOException("Invalid image data");
                 if(finish(gen,"画像生成完了 · GPU稼働中"))deliverImage(gen,bmp);
+            }else if("video".equals(kind)){
+                File mp4=recoverVideo(gen,conn,result);if(finish(gen,"動画生成完了 · GPU稼働中"))deliverVideo(gen,mp4);
             }else if("error".equals(kind)){
                 if(finish(gen,"実行失敗 · GPU稼働中")){note(result.optString("text"));String trace=result.optString("traceback");if(!trace.isEmpty())note(trace);}
             }else throw new IOException("Unknown result format");
@@ -874,8 +998,8 @@ public class MainActivity extends Activity {
     }
     private void execute(String code,boolean persist){
         if(executing||busy||uncertain||runtime.isEmpty()||storageBusy)return;
-        final String selectedSavedModel=persist&&imageMode?model.getText().toString().trim():"";
-        idleSince=0;beginTransfer();executing=true;recoveryNotice=false;long gen=++generation;String target=runtime;output.setText("");image.setImageDrawable(null);image.setVisibility(View.GONE);hasImage=false;saveImage.setVisibility(View.GONE);state("実行準備中…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);update();
+        videoJob=persist&&videoMode;final String selectedSavedModel=persist&&imageMode&&!videoJob?model.getText().toString().trim():"";
+        idleSince=0;beginTransfer();executing=true;recoveryNotice=false;long gen=++generation;String target=runtime;if(videoJob){videoView.pause();videoResultInfo.setText("生成中 · 前回の動画は保存可能");}else{output.setText("");image.setImageDrawable(null);image.setVisibility(View.GONE);hasImage=false;saveImage.setVisibility(View.GONE);animateImage.setVisibility(View.GONE);}state("実行準備中…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);update();
         saveProject();worker.execute(()->{try{
             JSONObject c=connectionFor(target);
             if(!active(gen))return;
@@ -963,7 +1087,7 @@ public class MainActivity extends Activity {
             note("----- "+new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(new Date())+" -----");
             note("Model: "+m+" | "+(pic?"Image "+w+"x"+h+" steps="+st+" cfg="+guidance+" seed="+sd:"Text max_tokens="+max+" temperature="+temperature));
             String head="import torch, gc, base64, json\nfrom IPython.display import display\nassert torch.cuda.is_available(), 'GPU unavailable'\nmodel_id="+pythonText(m)+"\nprompt="+pythonText(p)+"\n";
-            String cleanup="    globals().pop('studio_model',None)\n    globals().pop('studio_pipe',None)\n    globals().pop('tok',None)\n    studio_loaded=None\n    gc.collect(); torch.cuda.empty_cache()\n";
+            String cleanup="    globals().pop('studio_model',None)\n    globals().pop('studio_pipe',None)\n    globals().pop('tok',None)\n    globals().pop('studio_video_pipe',None)\n    studio_loaded=None\n    gc.collect(); torch.cuda.empty_cache()\n";
             String code;
             if(pic){
                 code=head+"import io\nif globals().get('studio_loaded') != ('image',model_id,studio_local_checkpoint) or 'studio_pipe' not in globals():\n"+cleanup+"    print('STUDIO_STAGE:画像モデルを取得・読み込み中…',flush=True)\n    import diffusers, inspect\n    from diffusers import AutoPipelineForText2Image, StableDiffusionXLPipeline, StableDiffusionPipeline\n    from huggingface_hub import list_repo_files, hf_hub_download\n    repo,_,selected_file=model_id.partition('::')\n    files=[] if studio_local_checkpoint else list_repo_files(repo,token=False)\n    if 'model_index.json' in files and not selected_file and not studio_local_checkpoint:\n        with open(hf_hub_download(repo_id=repo,filename='model_index.json',token=False),encoding='utf-8') as f:\n            index=json.load(f)\n        name=index.get('_class_name','')\n        cls=getattr(diffusers,name,None)\n        dtype=torch.bfloat16 if ('Flux' in name or 'StableDiffusion3' in name or 'QwenImage' in name or 'ZImage' in name) and torch.cuda.is_bf16_supported() else torch.float16\n        kwargs=dict(torch_dtype=dtype,use_safetensors=True,token=False)\n        if all(x in files for x in ('unet/diffusion_pytorch_model.fp16.safetensors','text_encoder/model.fp16.safetensors','text_encoder_2/model.fp16.safetensors','vae/diffusion_pytorch_model.fp16.safetensors')):\n            kwargs['variant']='fp16'\n        try:\n            studio_pipe=AutoPipelineForText2Image.from_pretrained(repo,**kwargs)\n        except ValueError as e:\n            if cls is None or not getattr(cls,'__module__','').startswith('diffusers.pipelines') or not name.endswith('Pipeline') or not any(x in str(e).lower() for x in ('auto','pipeline','mapping','linked')):\n                raise\n            studio_pipe=cls.from_pretrained(repo,**kwargs)\n        vram=torch.cuda.get_device_properties(0).total_memory/1024**3\n        if vram<32 and any(x in type(studio_pipe).__name__ for x in ('Flux','StableDiffusion3','QwenImage','ZImage')):\n            print('STUDIO_STAGE:CPUオフロードでモデルを配置中…',flush=True)\n            studio_pipe.enable_model_cpu_offload()\n        else:\n            studio_pipe.to('cuda')\n    else:\n        candidates=[x for x in files if x.endswith('.safetensors') and '/' not in x and not any(t in x.lower() for t in ('lora','adapter','refiner','vae','-of-'))]\n        if studio_local_checkpoint:\n            pass\n        elif selected_file:\n            if selected_file not in files or not selected_file.endswith('.safetensors'):\n                raise ValueError('Selected checkpoint does not exist')\n        elif len(candidates)==1:\n            selected_file=candidates[0]\n        else:\n            raise ValueError('Choose a full safetensors checkpoint in the model library (LoRA is not a full model).')\n        if studio_local_checkpoint:\n            import os\n            checkpoint=studio_local_checkpoint if os.path.exists(studio_local_checkpoint) else os.path.join('/content',studio_local_checkpoint)\n            if os.path.getsize(checkpoint)!=studio_local_size: raise IOError('Uploaded checkpoint size mismatch')\n        else:\n            print('STUDIO_STAGE:チェックポイントをダウンロード中…',flush=True)\n            checkpoint=hf_hub_download(repo_id=repo,filename=selected_file,token=False)\n        from safetensors import safe_open\n        with safe_open(checkpoint,framework='pt',device='cpu') as ck:\n            keys=list(ck.keys())\n            is_sd=any(k.startswith('model.diffusion_model.') for k in keys)\n            is_sdxl=is_sd and any(k.startswith('conditioner.embedders.1.') for k in keys)\n            is_sd1=is_sd and any(k.startswith('cond_stage_model.transformer.text_model.') for k in keys)\n            is_sd2=is_sd and any(k.startswith('cond_stage_model.model.') for k in keys)\n        if not (is_sdxl or is_sd1 or is_sd2):\n            raise ValueError('Unsupported single-file architecture; supported full checkpoints: SD 1.x, SD 2.x, SDXL.')\n        print('STUDIO_STAGE:チェックポイントを読み込み中…',flush=True)\n        loader=StableDiffusionXLPipeline if is_sdxl else StableDiffusionPipeline\n        cfg_repo='stabilityai/stable-diffusion-xl-base-1.0' if is_sdxl else 'stable-diffusion-v1-5/stable-diffusion-v1-5' if is_sd1 else None\n        kwargs=dict(torch_dtype=torch.float16,token=False)\n        if cfg_repo: kwargs['config']=cfg_repo\n        studio_pipe=loader.from_single_file(checkpoint,**kwargs).to('cuda')\n    studio_loaded=('image',model_id,studio_local_checkpoint)\nprint('STUDIO_STAGE:GPUで画像を生成中…',flush=True)\nargs=dict(width="+w+",height="+h+",num_inference_steps="+st+",guidance_scale="+guidance+")\nnegative="+pythonText(negative.getText().toString())+"\nimport inspect\nparams=inspect.signature(studio_pipe.__call__).parameters\nif negative and 'negative_prompt' in params: args['negative_prompt']=negative\nelif negative: print('Negative prompt is not supported by this model',flush=True)\nif "+sd+" >= 0 and 'generator' in params: args['generator']=torch.Generator(device='cpu').manual_seed("+sd+")\nargs={k:v for k,v in args.items() if k in params}\nimg=studio_pipe(prompt,**args).images[0]\nbuf=io.BytesIO(); img.save(buf,format='PNG')\nstudio_result={'kind':'image','png':base64.b64encode(buf.getvalue()).decode('ascii')}\ndisplay(img)\n";
@@ -975,7 +1099,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("storageId",pendingStorageId);out.putString("storageUrl",pendingStorageUrl);out.putString("storageName",pendingStorageName);}
     @Override protected void onStart(){super.onStart();foreground=true;if(!token.isEmpty()){loadBalance(false);if(!executing&&!busy)resumePending();}}
-    @Override protected void onStop(){foreground=false;super.onStop();if(model!=null)rememberDraft();clock.removeCallbacks(persistLog);saveLog();}
+    @Override protected void onStop(){foreground=false;super.onStop();if(model!=null&&!videoMode)rememberDraft();if(videoView!=null&&videoView.isPlaying())videoView.pause();clock.removeCallbacks(persistLog);saveLog();}
     @Override public void onBackPressed(){if(executing||transferRequested){moveTaskToBack(true);return;}super.onBackPressed();}
     @Override protected void onDestroy(){Call download=storageCall;if(download!=null)download.cancel();stopTransfer();clock.removeCallbacksAndMessages(null);clock.removeCallbacks(persistLog);saveLog();generation++;executing=false;super.onDestroy();if(socket!=null)socket.cancel();clock.removeCallbacks(timer);balanceWorker.shutdownNow();catalog.shutdownNow();recovery.shutdownNow();worker.shutdown();token="";}
 }
