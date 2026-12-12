@@ -57,6 +57,15 @@ public class MainActivity extends Activity {
     private boolean useSessionApi=false;
     private volatile String sessionGpu="",sessionShape="";
     private Button connectionMode,gpuPolicyButton,releasePolicyButton;
+    private volatile boolean storageBusy=false;
+    private volatile Call storageCall;
+    private String pendingStorageId="",pendingStorageUrl="",pendingStorageName="";
+    private TextView storageStatus;
+    private String uploadedRuntime="",uploadedKey="",uploadedPath="";
+    private long uploadedSize=0;
+    private static final int SAVE_CHECKPOINT=251,OPEN_CHECKPOINT=252;
+    private final OkHttpClient downloadHttp=http.newBuilder().followRedirects(true).followSslRedirects(false).callTimeout(0,TimeUnit.SECONDS).build();
+    private final OkHttpClient chunkHttp=http.newBuilder().retryOnConnectionFailure(false).writeTimeout(90,TimeUnit.SECONDS).build();
     private int gpuPolicy=1,releasePolicy=5;
     private long idleSince=0;
     private boolean autoReleaseBlocked=false;
@@ -95,11 +104,12 @@ public class MainActivity extends Activity {
     private final Runnable timer=new Runnable(){public void run(){checkIdleRelease();refreshRuntimeInfo();if(dailyValue!=null&&budgetDate.length()>0)renderDailyBudget();if((foreground||executing||transferRequested)&&!token.isEmpty()&&!balanceError.equals("HTTP 401")&&!balanceError.equals("HTTP 403")&&SystemClock.elapsedRealtime()-balanceAttempt>=60000)loadBalance(false);clock.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        if(b!=null){pendingStorageId=b.getString("storageId","");pendingStorageUrl=b.getString("storageUrl","");pendingStorageName=b.getString("storageName","");}
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 29\n");
+        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 30\n");
         renewalDay=Math.max(1,Math.min(31,getPreferences(0).getInt("renewalDay",4)));
         gpuPolicy=Math.max(0,Math.min(2,getPreferences(0).getInt("gpuPolicy",1)));releasePolicy=getPreferences(0).getInt("releasePolicy",5);
         runtime=getPreferences(0).getString("runtime","");useSessionApi=getPreferences(0).getBoolean("useSessionApi",false);sessionGpu=getPreferences(0).getString("sessionGpu","");sessionShape=getPreferences(0).getString("sessionShape","");
@@ -163,7 +173,7 @@ public class MainActivity extends Activity {
         LinearLayout actions=row();actions.setClipChildren(false);actions.setClipToPadding(false);p.addView(actions,new LinearLayout.LayoutParams(-1,-2));tile(actions,"文章生成","",GREEN,false,()->openMode(false));tile(actions,"画像生成","",PURPLE,true,()->openMode(true));
         Button models=button(p,"モデルを探す　›",v->showPage("library"));models.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         LinearLayout gpuCard=card(p,BG);LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);gpuCard.addView(head);TextView heading=title(head,"GPU",17);heading.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));homeGpu=label(head,"未接続",14);
-        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 29");
+        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 30");
     }
     private void openColab(){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://colab.research.google.com/")));}catch(Exception e){toast("ブラウザを開けませんでした");}}
     private void resetBalance(){budgetAccount="";budgetDate="";budgetOpening=Double.NaN;budgetTarget=Double.NaN;budgetEstimate=0;budgetSampleAt=0;budgetSampleRate=0;cuBalance=Double.NaN;cuRate=Double.NaN;sessionCount=-1;balanceAt=0;balanceError="";balanceLoading=false;renderBalance();}
@@ -285,13 +295,154 @@ public class MainActivity extends Activity {
     private void buildLibrary(){
         LinearLayout p=page("library");title(p,"モデル",25);caption(p,"Hugging Face");
         libraryType=button(p,"文章モデル",v->{libraryImages=!libraryImages;renderLibrary();});search=field(p,"モデル名・キーワード・owner/model","");button(p,"検索",v->searchModels());button(p,"IDで追加",v->{String id=search.getText().toString().trim();if(validModel(id)&&(libraryImages||!id.contains("::"))){addModel(id,libraryImages);renderLibrary();}else toast("owner/model または画像モデルの owner/model::file.safetensors");});
-        libraryHint=caption(p,"");libraryRows=column();p.addView(libraryRows);
+        storageStatus=caption(p,"保存先：端末またはクラウド（画像チェックポイント）");libraryHint=caption(p,"");libraryRows=column();p.addView(libraryRows);
     }
     private boolean validModel(String id){return id.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:::[A-Za-z0-9_. /-]+\\.safetensors)?")&&!id.contains("..");}
     private String libKey(boolean pic){return pic?"imageLibrary":"textLibrary";}
     private LinkedHashSet<String> models(boolean pic){LinkedHashSet<String> s=new LinkedHashSet<>();s.add(pic?"stabilityai/sd-turbo":"Qwen/Qwen2.5-0.5B-Instruct");s.add(pic?"stabilityai/stable-diffusion-xl-base-1.0":"Qwen/Qwen2.5-1.5B-Instruct");s.add(pic?"stable-diffusion-v1-5/stable-diffusion-v1-5":"Qwen/Qwen2.5-7B-Instruct");if(pic){s.add("LyliaEngine/waiIllustriousSDXL_v170");s.add("cagliostrolab/animagine-xl-4.0");s.add("stabilityai/sdxl-turbo");s.add("black-forest-labs/FLUX.1-schnell");}s.addAll(new TreeSet<>(getPreferences(0).getStringSet(libKey(pic),Collections.emptySet())));return s;}
     private void addModel(String id,boolean pic){Set<String> s=new HashSet<>(getPreferences(0).getStringSet(libKey(pic),Collections.emptySet()));s.add(id);getPreferences(0).edit().putStringSet(libKey(pic),s).apply();}
-    private void modelRow(String id,String desc,boolean pic){LinearLayout item=card(libraryRows,0xffffffff);title(item,id,15);caption(item,desc);button(item,"このモデルを使う",v->{if(executing||busy||authPending||gpuDialog){toast("処理完了後にモデルを変更できます");return;}if(pic&&!id.contains("::"))inspectImageModel(id);else{addModel(id,pic);openMode(pic);selectModel(id);}});}
+    private void modelRow(String id,String desc,boolean pic){LinearLayout item=card(libraryRows,0xffffffff);title(item,id,15);caption(item,desc);if(pic&&hasSavedCheckpoint(id)){caption(item,"保存済みファイルを優先");}button(item,"このモデルを使う",v->{if(executing||busy||authPending||gpuDialog||storageBusy){toast("処理完了後にモデルを変更できます");return;}if(pic&&!id.contains("::")&&!hasSavedCheckpoint(id))inspectImageModel(id);else{addModel(id,pic);openMode(pic);selectModel(id);}});if(pic)button(item,hasSavedCheckpoint(id)?"保存済みファイルを管理":"モデルを保存・登録",v->checkpointMenu(id));}
+    private String checkpointKey(String id){return "checkpoint.v1."+id;}
+    private boolean hasSavedCheckpoint(String id){return !getPreferences(0).getString(checkpointKey(id),"").isEmpty();}
+    private void storageMessage(String message){ui(()->{if(!isDestroyed()&&storageStatus!=null)storageStatus.setText(message);});}
+    private String sizeLabel(long n){return String.format(Locale.US,"%.2f GB",n/1000000000d);}
+    private void checkpointMenu(String id){
+        if(storageBusy||busy||executing||authPending||gpuDialog){toast("処理完了後に操作してください");return;}
+        if(!runtime.isEmpty()){toast("CU節約のためGPUを解放してから保存・登録してください");return;}
+        ArrayList<String> choices=new ArrayList<>(Arrays.asList("Hugging Faceから保存","既存のsafetensorsを登録"));
+        if(hasSavedCheckpoint(id))choices.add("保存ファイルの登録を解除");
+        new AlertDialog.Builder(this).setTitle(shortModel(id)).setItems(choices.toArray(new String[0]),(d,i)->{
+            if(i==0)prepareCheckpointSave(id);
+            else if(i==1){
+                pendingStorageId=id;pendingStorageUrl="";pendingStorageName="";
+                Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                try{startActivityForResult(intent,OPEN_CHECKPOINT);}catch(Exception e){toast("ファイル選択を開けませんでした");}
+            }else{
+                getPreferences(0).edit().remove(checkpointKey(id)).apply();
+                uploadedKey="";uploadedPath="";uploadedRuntime="";renderLibrary();toast("登録を解除しました（保存ファイルは削除していません）");
+            }
+        }).setNegativeButton("取消",null).show();
+    }
+    private void prepareCheckpointSave(String id){
+        storageBusy=true;update();storageMessage("保存可能なファイルを確認中…");
+        catalog.execute(()->{
+            try{
+                String[] parts=id.split("::",2);String repo=parts[0];JSONObject info=request(new Request.Builder().url("https://huggingface.co/api/models/"+repo),"GET",null);
+                if(info.optBoolean("private")||(!info.isNull("gated")&&info.has("gated")&&!"false".equals(info.optString("gated"))))throw new IOException("認証が必要なリポジトリはまだ保存できません");
+                JSONArray siblings=info.optJSONArray("siblings");ArrayList<String> files=new ArrayList<>();boolean pipeline=false;
+                if(siblings!=null)for(int i=0;i<siblings.length();i++){JSONObject file=siblings.optJSONObject(i);if(file==null)continue;String name=file.optString("rfilename"),lower=name.toLowerCase(Locale.US);if(name.equals("model_index.json"))pipeline=true;if(lower.endsWith(".safetensors")&&!name.contains("/")&&!lower.contains("lora")&&!lower.contains("adapter")&&!lower.contains("refiner")&&!lower.contains("vae")&&!lower.contains("-of-"))files.add(name);}
+                if(parts.length==2){files.clear();if(siblings!=null)for(int i=0;i<siblings.length();i++){JSONObject file=siblings.optJSONObject(i);if(file!=null&&parts[1].equals(file.optString("rfilename")))files.add(parts[1]);}}
+                else if(pipeline)throw new IOException("現在の保存機能は単体チェックポイント用です。複数ファイルのパイプラインは未対応です。");
+                if(files.isEmpty())throw new IOException("保存可能な単体チェックポイントがありません");
+                String rev=info.optString("sha","main");if(!rev.matches("[a-fA-F0-9]{40,64}"))rev="main";final String revision=rev;
+                ui(()->{storageBusy=false;update();if(isDestroyed())return;String[] choices=files.toArray(new String[0]);
+                    if(choices.length==1)openCheckpointDestination(id,repo,revision,choices[0]);
+                    else new AlertDialog.Builder(this).setTitle("保存するチェックポイント").setItems(choices,(d,i)->openCheckpointDestination(repo+"::"+choices[i],repo,revision,choices[i])).setNegativeButton("取消",null).show();
+                });
+            }catch(Exception e){ui(()->{storageBusy=false;update();storageMessage("保存準備に失敗："+String.valueOf(e.getMessage()));});}
+        });
+    }
+    private void openCheckpointDestination(String id,String repo,String revision,String filename){
+        HttpUrl.Builder url=HttpUrl.get("https://huggingface.co/").newBuilder();
+        for(String s:repo.split("/"))url.addPathSegment(s);
+        url.addPathSegment("resolve").addPathSegment(revision);for(String s:filename.split("/"))url.addPathSegment(s);
+        pendingStorageId=id;pendingStorageUrl=url.build().toString();pendingStorageName=filename.substring(filename.lastIndexOf('/')+1);
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,pendingStorageName).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try{startActivityForResult(intent,SAVE_CHECKPOINT);}catch(Exception e){toast("保存先を開けませんでした");}
+    }
+    private String documentName(android.net.Uri uri){
+        try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){if(cursor!=null&&cursor.moveToFirst())return cursor.getString(0);}catch(Exception ignored){}
+        return "";
+    }
+    private long documentSize(android.net.Uri uri){
+        try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.SIZE},null,null,null)){if(cursor!=null&&cursor.moveToFirst()&&!cursor.isNull(0))return cursor.getLong(0);}catch(Exception ignored){}
+        return -1;
+    }
+    private void registerCheckpoint(String id,android.net.Uri uri,long size,String filename)throws Exception{
+        if(!validModel(id)||!"content".equals(uri.getScheme()))throw new IOException("ファイルの指定が無効です");
+        boolean readable=false;for(android.content.UriPermission permission:getContentResolver().getPersistedUriPermissions())if(uri.equals(permission.getUri())&&permission.isReadPermission()){readable=true;break;}
+        if(!readable)throw new IOException("保存先から継続的な読み取り権限を取得できません。既存ファイルとして登録し直してください。");
+        getPreferences(0).edit().putString(checkpointKey(id),obj("uri",uri.toString(),"size",size,"name",filename).toString()).apply();addModel(id,true);
+        uploadedKey="";uploadedRuntime="";uploadedPath="";
+    }
+    private void handleCheckpointResult(int req,int res,Intent data){
+        String id=pendingStorageId,url=pendingStorageUrl,name=pendingStorageName;pendingStorageId="";pendingStorageUrl="";pendingStorageName="";
+        if(res!=RESULT_OK||data==null||data.getData()==null||!validModel(id))return;
+        if(storageBusy||busy||executing||!runtime.isEmpty()){toast("GPUを解放してから操作してください");return;}
+        android.net.Uri uri=data.getData();
+        try{getContentResolver().takePersistableUriPermission(uri,data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));}catch(Exception ignored){}
+        storageBusy=true;update();
+        if(req==OPEN_CHECKPOINT){
+            catalog.execute(()->{try{
+                String filename=documentName(uri);if(filename==null||!filename.toLowerCase(Locale.US).endsWith(".safetensors"))throw new IOException("safetensorsファイルを選択してください");
+                long n=documentSize(uri);if(n==0)throw new IOException("空のファイルです");registerCheckpoint(id,uri,n,filename);
+                ui(()->{storageBusy=false;update();renderLibrary();storageMessage("登録済み："+filename);});
+            }catch(Exception e){ui(()->{storageBusy=false;update();storageMessage("登録失敗："+String.valueOf(e.getMessage()));});}});
+            return;
+        }
+        if(url.isEmpty()){storageBusy=false;update();return;}
+        beginTransfer();storageMessage("モデルを保存中… GPU未使用");
+        catalog.execute(()->{
+            try{
+                storageCall=downloadHttp.newCall(new Request.Builder().url(url).build());
+                long total=0;
+                try(Response response=storageCall.execute()){
+                    if(!response.isSuccessful()||response.body()==null)throw new IOException("Hugging Face HTTP "+response.code());
+                    long expected=response.body().contentLength(),last=0;
+                    try(InputStream in=response.body().byteStream();OutputStream out=getContentResolver().openOutputStream(uri,"w")){
+                        if(out==null)throw new IOException("保存先を開けません");
+                        byte[] buffer=new byte[1024*1024];int n;while((n=in.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new IOException("保存中断");out.write(buffer,0,n);total+=n;if(SystemClock.elapsedRealtime()-last>=1000){last=SystemClock.elapsedRealtime();storageMessage("保存中 "+sizeLabel(total)+(expected>0?" / "+sizeLabel(expected)+" ("+(int)(100d*total/expected)+"%)":""));}}
+                        out.flush();
+                    }
+                    if(total<=0||expected>=0&&total!=expected)throw new IOException("ダウンロードサイズが一致しません");
+                }
+                registerCheckpoint(id,uri,total,name);long bytes=total;
+                ui(()->{storageBusy=false;stopTransfer();update();renderLibrary();storageMessage("保存済み："+name+" · "+sizeLabel(bytes));});
+            }catch(Exception e){ui(()->{storageBusy=false;stopTransfer();update();storageMessage("保存失敗："+e.getClass().getSimpleName()+" · "+String.valueOf(e.getMessage())+"（途中ファイルは保存先で確認）");});}
+            finally{storageCall=null;}
+        });
+    }
+    private int readCheckpointChunk(InputStream in,byte[] data)throws IOException{
+        int count=0;while(count<data.length){int n=in.read(data,count,data.length-count);if(n<0)break;if(n==0)continue;count+=n;}return count;
+    }
+    private String uploadSavedCheckpoint(long gen,String target,String id,JSONObject conn)throws Exception{
+        String raw=getPreferences(0).getString(checkpointKey(id),"");if(raw.isEmpty())return "";
+        JSONObject saved=new JSONObject(raw);android.net.Uri uri=android.net.Uri.parse(saved.getString("uri"));
+        if(!"content".equals(uri.getScheme()))throw new IOException("保存ファイルURIが無効です");
+        long expected=saved.optLong("size",-1);
+        String key=raw;
+        if(target.equals(uploadedRuntime)&&key.equals(uploadedKey)&&!uploadedPath.isEmpty())return uploadedPath;
+        String name="studio-model-"+UUID.randomUUID()+".safetensors";String endpoint="/api/contents/"+name;
+        state("保存モデルをColabへ転送中…");note("保存済みチェックポイントを転送開始: "+id);
+        long total=0,last=0;int chunk=1;
+        try(InputStream input=getContentResolver().openInputStream(uri)){
+            if(input==null)throw new IOException("保存ファイルを開けません");
+            try(PushbackInputStream in=new PushbackInputStream(input,1)){
+                byte[] buf=new byte[2*1024*1024];while(true){
+                    if(!active(gen))throw new IOException("転送中断");
+                    int n=readCheckpointChunk(in,buf);if(n==0)throw new IOException("チェックポイントが空または途中です");
+                    int next=in.read();boolean finalChunk=next==-1;if(!finalChunk)in.unread(next);
+                    String encoded=android.util.Base64.encodeToString(buf,0,n,android.util.Base64.NO_WRAP);
+                    JSONObject model=obj("type","file","format","base64","content",encoded);
+                    if(chunk>1||!finalChunk)model.put("chunk",finalChunk?-1:chunk);
+                    // Append requests must never be automatically replayed after an uncertain network failure.
+                    Request req=proxy(conn,endpoint).put(RequestBody.create(model.toString(),JSON)).build();
+                    try(Response response=chunkHttp.newCall(req).execute()){if(!response.isSuccessful())throw new IOException("Colabファイル転送 HTTP "+response.code());}
+                    total+=n;chunk++;
+                    if(SystemClock.elapsedRealtime()-last>=1000||finalChunk){last=SystemClock.elapsedRealtime();state("Colabへ転送 "+sizeLabel(total)+(expected>0?" / "+sizeLabel(expected):""));}
+                    if(finalChunk)break;
+                }
+            }
+            if(expected>0&&total!=expected)throw new IOException("保存ファイルのサイズが変化しました。登録し直してください。");
+            JSONObject remote=request(proxy(conn,endpoint+"?content=0"),"GET",null);
+            if(remote.has("size")&&!remote.isNull("size")&&remote.optLong("size",-1)!=total)throw new IOException("Colab側のファイルサイズが一致しません");
+            if(!active(gen))throw new IOException("転送中断");
+            uploadedRuntime=target;uploadedKey=key;uploadedPath=name;uploadedSize=total;note("保存モデル転送完了: "+sizeLabel(total));return name;
+        }catch(Exception e){
+            if(active(gen))try{request(proxy(conn,endpoint),"DELETE",null);}catch(Exception ignored){}
+            throw new IOException("保存モデル転送失敗："+String.valueOf(e.getMessage())+"。登録解除で通常のHF取得に戻せます。",e);
+        }
+    }
     private void inspectImageModel(String id){
         libraryHint.setText("モデル形式を確認中…");catalog.execute(()->{
             try{
@@ -321,7 +472,7 @@ public class MainActivity extends Activity {
         button(advanced,"生成通知を許可",v->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},240);else toast("通知は許可済みです");});refresh=button(advanced,"GPU候補を更新",v->loadSpecs());test=button(advanced,"GPU接続テスト",v->execute("import torch\nprint(torch.__version__)\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"));
         project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",DEFAULT_PROJECT));manual=field(advanced,"テスト用 OAuth アクセストークン","");manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return;token=manual.getText().toString().trim();manual.setText("");resetBalance();loadBalance(false);loadSpecs();});TextView cert=caption(advanced,"パッケージ: "+getPackageName()+"\nSHA-1: "+certificateSha1());cert.setTextIsSelectable(true);
-        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 29");
+        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 30");
     }
     private void refreshRuntimeInfo(){if(homePlan==null||runtimeInfo==null)return;if(gpuPolicyButton!=null){gpuPolicyButton.setText("自動選択："+gpuPolicyNames[gpuPolicy]+"　⌄");releasePolicyButton.setText("解放："+releasePolicyName()+"　⌄");enabled(gpuPolicyButton,!busy&&!executing&&!gpuDialog);enabled(releasePolicyButton,!busy&&!executing&&!gpuDialog);}if(connectionMode!=null){connectionMode.setText("接続方式："+(useSessionApi?"Colabセッション":"公開API")+"　⌄");connectionMode.setVisibility(runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(connectionMode,!busy&&!executing&&!authPending&&runtime.isEmpty());}homePlan.setText(token.isEmpty()?"未認証":plan);String elapsed=runtimeStart>0?String.format(Locale.US," · %02d:%02d",Math.max(0,System.currentTimeMillis()-runtimeStart)/60000,(Math.max(0,System.currentTimeMillis()-runtimeStart)/1000)%60):"";String s=runtime.isEmpty()?"未接続":(activeGpu.isEmpty()?"接続状態を確認":activeGpu.replace(" / SHAPE_STANDARD","").replace(" / SHAPE_HIGHMEM"," High RAM"))+elapsed;if(busy&&!runtime.isEmpty()&&runtimeStart==0)s="起動確認中";else if(uncertain&&!runtime.isEmpty())s="状態未確認";homeGpu.setText(s);String idleInfo="";if(!runtime.isEmpty()&&!executing&&!busy&&!uncertain&&idleSince>0&&releasePolicy>=0){long left=Math.max(0,idleDelay()- (SystemClock.elapsedRealtime()-idleSince));idleInfo=String.format(Locale.US,"\n自動解放まで %d:%02d",left/60000,left/1000%60);}runtimeInfo.setText(s+idleInfo);homeConnect.setText(token.isEmpty()?"Googleでログイン":runtime.isEmpty()?"GPUを選ぶ":"GPU管理");quickGpu.setText(runtime.isEmpty()?"GPU":busy?"処理中":token.isEmpty()?"GPU確認":"GPU解放");}
     private void chooseGpuPolicy(){new AlertDialog.Builder(this).setTitle("GPU自動選択").setSingleChoiceItems(gpuPolicyNames,gpuPolicy,(d,i)->{gpuPolicy=i;getPreferences(0).edit().putInt("gpuPolicy",i).apply();refreshRuntimeInfo();d.dismiss();}).setNegativeButton("取消",null).show();}
@@ -370,7 +521,7 @@ public class MainActivity extends Activity {
         AlertDialog d=new AlertDialog.Builder(this).setTitle("実行ログ").setView(content).setPositiveButton("閉じる",null).create();d.setOnDismissListener(v->{if(dialogLog==viewer)dialogLog=null;});d.show();scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
     }
     private void state(String s){ui(()->{status.setText(s);if(phase!=null)phase.setVisibility(View.GONE);refreshRuntimeInfo();});}
-    private void update(){ui(()->{boolean idle=!busy&&!executing&&!authPending&&!gpuDialog,auth=!token.isEmpty();enabled(connect,idle);connect.setVisibility(auth?View.GONE:View.VISIBLE);enabled(refresh,idle&&auth);enabled(create,idle&&auth&&runtime.isEmpty()&&!specs.isEmpty());create.setVisibility(auth&&runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(release,!busy&&auth&&!runtime.isEmpty());release.setVisibility(!runtime.isEmpty()&&auth?View.VISIBLE:View.GONE);enabled(test,idle&&auth&&!runtime.isEmpty()&&!uncertain);enabled(text,idle);enabled(picture,idle);enabled(homeConnect,idle);enabled(modelPicker,idle);prompt.setEnabled(idle);enabled(quickGpu,!busy&&!authPending);refreshRuntimeInfo();renderBalance();});}
+    private void update(){ui(()->{boolean idle=!busy&&!executing&&!authPending&&!gpuDialog&&!storageBusy,auth=!token.isEmpty();enabled(connect,idle);connect.setVisibility(auth?View.GONE:View.VISIBLE);enabled(refresh,idle&&auth);enabled(create,idle&&auth&&runtime.isEmpty()&&!specs.isEmpty());create.setVisibility(auth&&runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(release,!busy&&auth&&!runtime.isEmpty());release.setVisibility(!runtime.isEmpty()&&auth?View.VISIBLE:View.GONE);enabled(test,idle&&auth&&!runtime.isEmpty()&&!uncertain);enabled(text,idle);enabled(picture,idle);enabled(homeConnect,idle);enabled(modelPicker,idle);prompt.setEnabled(idle);enabled(quickGpu,!busy&&!authPending);refreshRuntimeInfo();renderBalance();});}
     private String certificateSha1(){
         try{
             android.content.pm.Signature[] sig=getPackageManager().getPackageInfo(getPackageName(),android.content.pm.PackageManager.GET_SIGNATURES).signatures;
@@ -406,6 +557,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
+        if(req==SAVE_CHECKPOINT||req==OPEN_CHECKPOINT){handleCheckpointResult(req,res,data);return;}
         if(req!=101)return;
         if(data==null){authError("Googleの認可画面から結果データが返りませんでした (resultCode="+res+")。キャンセル、またはOAuth設定の問題が考えられます。");return;}
         try{
@@ -546,7 +698,7 @@ public class MainActivity extends Activity {
         if(runtime.isEmpty())chooseGpu(code);else execute(code,true);
     }
     private void chooseGpu(String code){
-        if(busy||executing||gpuDialog||!runtime.isEmpty())return;
+        if(busy||executing||gpuDialog||storageBusy||!runtime.isEmpty())return;
         if(token.isEmpty()){authorize();return;}
         if(specs.isEmpty()){chatPending=false;stopTransfer();toast("利用可能なGPUがありません");return;}
         boolean autoAllowed=!useSessionApi;
@@ -721,14 +873,19 @@ public class MainActivity extends Activity {
         if(active(gen)&&!recovery.isShutdown())recovery.schedule(()->recoverResult(gen,target,file,start),8,TimeUnit.SECONDS);
     }
     private void execute(String code,boolean persist){
-        if(executing||busy||uncertain||runtime.isEmpty())return;
+        if(executing||busy||uncertain||runtime.isEmpty()||storageBusy)return;
+        final String selectedSavedModel=persist&&imageMode?model.getText().toString().trim():"";
         idleSince=0;beginTransfer();executing=true;recoveryNotice=false;long gen=++generation;String target=runtime;output.setText("");image.setImageDrawable(null);image.setVisibility(View.GONE);hasImage=false;saveImage.setVisibility(View.GONE);state("実行準備中…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);update();
         saveProject();worker.execute(()->{try{
             JSONObject c=connectionFor(target);
             if(!active(gen))return;
+            String localFile=selectedSavedModel.isEmpty()?"":uploadSavedCheckpoint(gen,target,selectedSavedModel,c);
+            String actualCode="import base64\nstudio_local_checkpoint="+pythonText(localFile)+"\nstudio_local_size="+(localFile.isEmpty()?0:uploadedSize)+"\n"+code;
+            if(!localFile.isEmpty())c=connectionFor(target);
+            if(!active(gen))return;
             if(kernel.isEmpty()||!target.equals(kernelRuntime)){kernel=request(proxy(c,"/api/kernels"),"POST",obj("name","python3","path","")).getString("id");kernelRuntime=target;}
             String id=UUID.randomUUID().toString(), file="studio-result-"+id+".json";
-            JSONObject msg=obj("header",obj("msg_id",id,"username","studio","session",session,"msg_type","execute_request","version","5.3"),"parent_header",obj(),"metadata",obj(),"content",obj("code",persist?persistedCode(code,file):code,"silent",false,"store_history",true,"user_expressions",obj(),"allow_stdin",false,"stop_on_error",true),"channel","shell","buffers",new JSONArray());
+            JSONObject msg=obj("header",obj("msg_id",id,"username","studio","session",session,"msg_type","execute_request","version","5.3"),"parent_header",obj(),"metadata",obj(),"content",obj("code",persist?persistedCode(actualCode,file):actualCode,"silent",false,"store_history",true,"user_expressions",obj(),"allow_stdin",false,"stop_on_error",true),"channel","shell","buffers",new JSONArray());
             if(!active(gen))return;
             socket=wsHttp.newWebSocket(proxy(c,"/api/kernels/"+kernel+"/channels?session_id="+session).build(),new WebSocketListener(){
                 private boolean failed=false, resultSeen=false;
@@ -790,7 +947,7 @@ public class MainActivity extends Activity {
         return "base64.b64decode(\'"+encoded+"\').decode(\'utf-8\')";
     }
     private void generate(boolean pic){
-        if(executing||busy||authPending||gpuDialog)return;
+        if(executing||busy||authPending||gpuDialog||storageBusy)return;
         if(!getPreferences(0).getString(PENDING,"").isEmpty()&&!runtime.isEmpty()){if(token.isEmpty())authorize();else if(!resumePending())toast("前回の生成を確認するかGPUを解放してください");return;}
         if(uncertain){toast("GPUを解放してから再試行してください");showPage("runtime");return;}
         rememberDraft();String m=model.getText().toString().trim(), p=prompt.getText().toString();
@@ -809,15 +966,16 @@ public class MainActivity extends Activity {
             String cleanup="    globals().pop('studio_model',None)\n    globals().pop('studio_pipe',None)\n    globals().pop('tok',None)\n    studio_loaded=None\n    gc.collect(); torch.cuda.empty_cache()\n";
             String code;
             if(pic){
-                code=head+"import io\nif globals().get('studio_loaded') != ('image',model_id) or 'studio_pipe' not in globals():\n"+cleanup+"    print('STUDIO_STAGE:画像モデルを取得・読み込み中…',flush=True)\n    import diffusers, inspect\n    from diffusers import AutoPipelineForText2Image, StableDiffusionXLPipeline, StableDiffusionPipeline\n    from huggingface_hub import list_repo_files, hf_hub_download\n    repo,_,selected_file=model_id.partition('::')\n    files=list_repo_files(repo,token=False)\n    if 'model_index.json' in files and not selected_file:\n        with open(hf_hub_download(repo_id=repo,filename='model_index.json',token=False),encoding='utf-8') as f:\n            index=json.load(f)\n        name=index.get('_class_name','')\n        cls=getattr(diffusers,name,None)\n        dtype=torch.bfloat16 if ('Flux' in name or 'StableDiffusion3' in name or 'QwenImage' in name or 'ZImage' in name) and torch.cuda.is_bf16_supported() else torch.float16\n        kwargs=dict(torch_dtype=dtype,use_safetensors=True,token=False)\n        if all(x in files for x in ('unet/diffusion_pytorch_model.fp16.safetensors','text_encoder/model.fp16.safetensors','text_encoder_2/model.fp16.safetensors','vae/diffusion_pytorch_model.fp16.safetensors')):\n            kwargs['variant']='fp16'\n        try:\n            studio_pipe=AutoPipelineForText2Image.from_pretrained(repo,**kwargs)\n        except ValueError as e:\n            if cls is None or not getattr(cls,'__module__','').startswith('diffusers.pipelines') or not name.endswith('Pipeline') or not any(x in str(e).lower() for x in ('auto','pipeline','mapping','linked')):\n                raise\n            studio_pipe=cls.from_pretrained(repo,**kwargs)\n        vram=torch.cuda.get_device_properties(0).total_memory/1024**3\n        if vram<32 and any(x in type(studio_pipe).__name__ for x in ('Flux','StableDiffusion3','QwenImage','ZImage')):\n            print('STUDIO_STAGE:CPUオフロードでモデルを配置中…',flush=True)\n            studio_pipe.enable_model_cpu_offload()\n        else:\n            studio_pipe.to('cuda')\n    else:\n        candidates=[x for x in files if x.endswith('.safetensors') and '/' not in x and not any(t in x.lower() for t in ('lora','adapter','refiner','vae','-of-'))]\n        if selected_file:\n            if selected_file not in files or not selected_file.endswith('.safetensors'):\n                raise ValueError('Selected checkpoint does not exist')\n        elif len(candidates)==1:\n            selected_file=candidates[0]\n        else:\n            raise ValueError('Choose a full safetensors checkpoint in the model library (LoRA is not a full model).')\n        print('STUDIO_STAGE:チェックポイントをダウンロード中…',flush=True)\n        checkpoint=hf_hub_download(repo_id=repo,filename=selected_file,token=False)\n        from safetensors import safe_open\n        with safe_open(checkpoint,framework='pt',device='cpu') as ck:\n            keys=list(ck.keys())\n            is_sd=any(k.startswith('model.diffusion_model.') for k in keys)\n            is_sdxl=is_sd and any(k.startswith('conditioner.embedders.1.') for k in keys)\n            is_sd1=is_sd and any(k.startswith('cond_stage_model.transformer.text_model.') for k in keys)\n            is_sd2=is_sd and any(k.startswith('cond_stage_model.model.') for k in keys)\n        if not (is_sdxl or is_sd1 or is_sd2):\n            raise ValueError('Unsupported single-file architecture; supported full checkpoints: SD 1.x, SD 2.x, SDXL.')\n        print('STUDIO_STAGE:チェックポイントを読み込み中…',flush=True)\n        loader=StableDiffusionXLPipeline if is_sdxl else StableDiffusionPipeline\n        cfg_repo='stabilityai/stable-diffusion-xl-base-1.0' if is_sdxl else 'stable-diffusion-v1-5/stable-diffusion-v1-5' if is_sd1 else None\n        kwargs=dict(torch_dtype=torch.float16,token=False)\n        if cfg_repo: kwargs['config']=cfg_repo\n        studio_pipe=loader.from_single_file(checkpoint,**kwargs).to('cuda')\n    studio_loaded=('image',model_id)\nprint('STUDIO_STAGE:GPUで画像を生成中…',flush=True)\nargs=dict(width="+w+",height="+h+",num_inference_steps="+st+",guidance_scale="+guidance+")\nnegative="+pythonText(negative.getText().toString())+"\nimport inspect\nparams=inspect.signature(studio_pipe.__call__).parameters\nif negative and 'negative_prompt' in params: args['negative_prompt']=negative\nelif negative: print('Negative prompt is not supported by this model',flush=True)\nif "+sd+" >= 0 and 'generator' in params: args['generator']=torch.Generator(device='cpu').manual_seed("+sd+")\nargs={k:v for k,v in args.items() if k in params}\nimg=studio_pipe(prompt,**args).images[0]\nbuf=io.BytesIO(); img.save(buf,format='PNG')\nstudio_result={'kind':'image','png':base64.b64encode(buf.getvalue()).decode('ascii')}\ndisplay(img)\n";
+                code=head+"import io\nif globals().get('studio_loaded') != ('image',model_id,studio_local_checkpoint) or 'studio_pipe' not in globals():\n"+cleanup+"    print('STUDIO_STAGE:画像モデルを取得・読み込み中…',flush=True)\n    import diffusers, inspect\n    from diffusers import AutoPipelineForText2Image, StableDiffusionXLPipeline, StableDiffusionPipeline\n    from huggingface_hub import list_repo_files, hf_hub_download\n    repo,_,selected_file=model_id.partition('::')\n    files=[] if studio_local_checkpoint else list_repo_files(repo,token=False)\n    if 'model_index.json' in files and not selected_file and not studio_local_checkpoint:\n        with open(hf_hub_download(repo_id=repo,filename='model_index.json',token=False),encoding='utf-8') as f:\n            index=json.load(f)\n        name=index.get('_class_name','')\n        cls=getattr(diffusers,name,None)\n        dtype=torch.bfloat16 if ('Flux' in name or 'StableDiffusion3' in name or 'QwenImage' in name or 'ZImage' in name) and torch.cuda.is_bf16_supported() else torch.float16\n        kwargs=dict(torch_dtype=dtype,use_safetensors=True,token=False)\n        if all(x in files for x in ('unet/diffusion_pytorch_model.fp16.safetensors','text_encoder/model.fp16.safetensors','text_encoder_2/model.fp16.safetensors','vae/diffusion_pytorch_model.fp16.safetensors')):\n            kwargs['variant']='fp16'\n        try:\n            studio_pipe=AutoPipelineForText2Image.from_pretrained(repo,**kwargs)\n        except ValueError as e:\n            if cls is None or not getattr(cls,'__module__','').startswith('diffusers.pipelines') or not name.endswith('Pipeline') or not any(x in str(e).lower() for x in ('auto','pipeline','mapping','linked')):\n                raise\n            studio_pipe=cls.from_pretrained(repo,**kwargs)\n        vram=torch.cuda.get_device_properties(0).total_memory/1024**3\n        if vram<32 and any(x in type(studio_pipe).__name__ for x in ('Flux','StableDiffusion3','QwenImage','ZImage')):\n            print('STUDIO_STAGE:CPUオフロードでモデルを配置中…',flush=True)\n            studio_pipe.enable_model_cpu_offload()\n        else:\n            studio_pipe.to('cuda')\n    else:\n        candidates=[x for x in files if x.endswith('.safetensors') and '/' not in x and not any(t in x.lower() for t in ('lora','adapter','refiner','vae','-of-'))]\n        if studio_local_checkpoint:\n            pass\n        elif selected_file:\n            if selected_file not in files or not selected_file.endswith('.safetensors'):\n                raise ValueError('Selected checkpoint does not exist')\n        elif len(candidates)==1:\n            selected_file=candidates[0]\n        else:\n            raise ValueError('Choose a full safetensors checkpoint in the model library (LoRA is not a full model).')\n        if studio_local_checkpoint:\n            import os\n            checkpoint=studio_local_checkpoint if os.path.exists(studio_local_checkpoint) else os.path.join('/content',studio_local_checkpoint)\n            if os.path.getsize(checkpoint)!=studio_local_size: raise IOError('Uploaded checkpoint size mismatch')\n        else:\n            print('STUDIO_STAGE:チェックポイントをダウンロード中…',flush=True)\n            checkpoint=hf_hub_download(repo_id=repo,filename=selected_file,token=False)\n        from safetensors import safe_open\n        with safe_open(checkpoint,framework='pt',device='cpu') as ck:\n            keys=list(ck.keys())\n            is_sd=any(k.startswith('model.diffusion_model.') for k in keys)\n            is_sdxl=is_sd and any(k.startswith('conditioner.embedders.1.') for k in keys)\n            is_sd1=is_sd and any(k.startswith('cond_stage_model.transformer.text_model.') for k in keys)\n            is_sd2=is_sd and any(k.startswith('cond_stage_model.model.') for k in keys)\n        if not (is_sdxl or is_sd1 or is_sd2):\n            raise ValueError('Unsupported single-file architecture; supported full checkpoints: SD 1.x, SD 2.x, SDXL.')\n        print('STUDIO_STAGE:チェックポイントを読み込み中…',flush=True)\n        loader=StableDiffusionXLPipeline if is_sdxl else StableDiffusionPipeline\n        cfg_repo='stabilityai/stable-diffusion-xl-base-1.0' if is_sdxl else 'stable-diffusion-v1-5/stable-diffusion-v1-5' if is_sd1 else None\n        kwargs=dict(torch_dtype=torch.float16,token=False)\n        if cfg_repo: kwargs['config']=cfg_repo\n        studio_pipe=loader.from_single_file(checkpoint,**kwargs).to('cuda')\n    studio_loaded=('image',model_id,studio_local_checkpoint)\nprint('STUDIO_STAGE:GPUで画像を生成中…',flush=True)\nargs=dict(width="+w+",height="+h+",num_inference_steps="+st+",guidance_scale="+guidance+")\nnegative="+pythonText(negative.getText().toString())+"\nimport inspect\nparams=inspect.signature(studio_pipe.__call__).parameters\nif negative and 'negative_prompt' in params: args['negative_prompt']=negative\nelif negative: print('Negative prompt is not supported by this model',flush=True)\nif "+sd+" >= 0 and 'generator' in params: args['generator']=torch.Generator(device='cpu').manual_seed("+sd+")\nargs={k:v for k,v in args.items() if k in params}\nimg=studio_pipe(prompt,**args).images[0]\nbuf=io.BytesIO(); img.save(buf,format='PNG')\nstudio_result={'kind':'image','png':base64.b64encode(buf.getvalue()).decode('ascii')}\ndisplay(img)\n";
             }else{
                 code=head+"if globals().get('studio_loaded') != ('text',model_id) or 'studio_model' not in globals():\n"+cleanup+"    print('STUDIO_STAGE:文章モデルを取得・読み込み中…',flush=True)\n    from transformers import AutoTokenizer, AutoConfig, AutoModelForCausalLM, AutoModelForSeq2SeqLM\n    tok=AutoTokenizer.from_pretrained(model_id,trust_remote_code=False,token=False)\n    studio_config=AutoConfig.from_pretrained(model_id,trust_remote_code=False,token=False)\n    loader=AutoModelForSeq2SeqLM if studio_config.is_encoder_decoder else AutoModelForCausalLM\n    studio_model=loader.from_pretrained(model_id,torch_dtype=torch.float16,use_safetensors=True,trust_remote_code=False,token=False).to('cuda')\n    studio_loaded=('text',model_id)\nmessages=json.loads("+pythonText(messages.toString())+")\ntry:\n    formatted=tok.apply_chat_template(messages,tokenize=False,add_generation_prompt=True)\nexcept (ValueError, TypeError):\n    formatted='\\n'.join(x['role']+': '+x['content'] for x in messages)+'\\nassistant:'\ninputs=tok(formatted,return_tensors='pt').to('cuda')\nprint('STUDIO_STAGE:GPUで文章を生成中…',flush=True)\nargs=dict(max_new_tokens="+max+",do_sample="+(temperature>0?"True":"False")+")\nif args['do_sample']: args['temperature']="+temperature+"\nwith torch.inference_mode():\n    result=studio_model.generate(**inputs,**args)\ngenerated=tok.decode(result[0] if studio_model.config.is_encoder_decoder else result[0,inputs['input_ids'].shape[1]:],skip_special_tokens=True)\nstudio_result={'kind':'text','text':generated}\ndisplay({'text/plain':'STUDIO_RESULT_TEXT:'+generated},raw=True)\n";
             }
             launchGeneration(code);
         }catch(Exception e){stopTransfer();chatPending=false;toast(e.getMessage()==null?"設定値を確認してください":e.getMessage());}
     }
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("storageId",pendingStorageId);out.putString("storageUrl",pendingStorageUrl);out.putString("storageName",pendingStorageName);}
     @Override protected void onStart(){super.onStart();foreground=true;if(!token.isEmpty()){loadBalance(false);if(!executing&&!busy)resumePending();}}
     @Override protected void onStop(){foreground=false;super.onStop();if(model!=null)rememberDraft();clock.removeCallbacks(persistLog);saveLog();}
     @Override public void onBackPressed(){if(executing||transferRequested){moveTaskToBack(true);return;}super.onBackPressed();}
-    @Override protected void onDestroy(){stopTransfer();clock.removeCallbacksAndMessages(null);clock.removeCallbacks(persistLog);saveLog();generation++;executing=false;super.onDestroy();if(socket!=null)socket.cancel();clock.removeCallbacks(timer);balanceWorker.shutdownNow();catalog.shutdownNow();recovery.shutdownNow();worker.shutdown();token="";}
+    @Override protected void onDestroy(){Call download=storageCall;if(download!=null)download.cancel();stopTransfer();clock.removeCallbacksAndMessages(null);clock.removeCallbacks(persistLog);saveLog();generation++;executing=false;super.onDestroy();if(socket!=null)socket.cancel();clock.removeCallbacks(timer);balanceWorker.shutdownNow();catalog.shutdownNow();recovery.shutdownNow();worker.shutdown();token="";}
 }
