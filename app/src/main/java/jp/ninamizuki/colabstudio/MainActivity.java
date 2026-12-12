@@ -30,6 +30,10 @@ public class MainActivity extends Activity {
     private boolean authPending=false;
     private EditText project, model, prompt, manual;
     private TextView status, log, output, phase;
+    private TextView dialogLog;
+    private final StringBuilder logBuffer=new StringBuilder();
+    private static final int LOG_LIMIT=100000;
+    private final Runnable persistLog=()->saveLog();
     private ImageView image;
     private Spinner gpu;
     private Button create, release, test, text, picture, connect, refresh;
@@ -62,6 +66,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));
         runtime=getPreferences(0).getString("runtime","");
         runtimeStart=getPreferences(0).getLong("runtimeStart",0);
         activeGpu=getPreferences(0).getString("activeGpu","");
@@ -128,7 +133,7 @@ public class MainActivity extends Activity {
         systemPrompt=field(ta,"システムプロンプト（任意）","");temp=numeric(ta,"Temperature","0.7",true);tokens=numeric(ta,"最大生成トークン","512",false);button(ta,"会話をリセット",v->{if(executing)return;conversationReset();output.setText("");});
         LinearLayout imageGroup=column();pc.addView(imageGroup);imageOptions=imageGroup;LinearLayout ia=column();ia.setVisibility(View.GONE);button(imageGroup,"詳細設定　⌄",v->ia.setVisibility(ia.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));imageGroup.addView(ia);negative=field(ia,"ネガティブプロンプト（任意）","");LinearLayout sizes=row();ia.addView(sizes);LinearLayout wl=column(),hl=column();sizes.addView(wl,new LinearLayout.LayoutParams(0,-2,1));sizes.addView(hl,new LinearLayout.LayoutParams(0,-2,1));width=numeric(wl,"幅","512",false);height=numeric(hl,"高さ","512",false);steps=numeric(ia,"Steps","4",false);cfg=numeric(ia,"CFG","0.0",true);seed=numeric(ia,"Seed（-1 = Random）","-1",false);
         text=button(pc,"送信　↑",v->generate(false));primary(text);picture=button(pc,"生成する",v->generate(true));accent(picture,PURPLE);
-        phase=caption(p,"");output=label(p,"",16);output.setTextIsSelectable(true);image=new ImageView(this);image.setAdjustViewBounds(true);p.addView(image,new LinearLayout.LayoutParams(-1,-2));saveImage=button(p,"画像を端末に保存",v->saveCurrentImage());saveImage.setVisibility(View.GONE);setMode(false);
+        phase=caption(p,"");output=label(p,"",16);output.setTextIsSelectable(true);image=new ImageView(this);image.setAdjustViewBounds(true);p.addView(image,new LinearLayout.LayoutParams(-1,-2));saveImage=button(p,"画像を端末に保存",v->saveCurrentImage());saveImage.setVisibility(View.GONE);button(p,"実行ログ",v->showLogs());setMode(false);
     }
     private void setMode(boolean pic){
         imageMode=pic;genTitle.setText(pic?"画像生成":"文章生成");styleModeTabs();
@@ -167,7 +172,7 @@ public class MainActivity extends Activity {
         refresh=button(advanced,"GPU候補を更新",v->loadSpecs());test=button(advanced,"GPU接続テスト",v->execute("import torch\nprint(torch.__version__)\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"));
         project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",DEFAULT_PROJECT));manual=field(advanced,"テスト用 OAuth アクセストークン","");manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return;token=manual.getText().toString().trim();manual.setText("");loadSpecs();});TextView cert=caption(advanced,"パッケージ: "+getPackageName()+"\nSHA-1: "+certificateSha1());cert.setTextIsSelectable(true);
-        LinearLayout logs=card(p,BG);log=caption(logs,"");log.setTextIsSelectable(true);logs.setVisibility(View.GONE);button(p,"実行ログ",v->logs.setVisibility(logs.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
+        button(p,"実行ログ",v->showLogs());
     }
     private void refreshRuntimeInfo(){if(homePlan==null||runtimeInfo==null)return;homePlan.setText(token.isEmpty()?"未認証":plan);String elapsed=runtimeStart>0?String.format(Locale.US," · %02d:%02d",Math.max(0,System.currentTimeMillis()-runtimeStart)/60000,(Math.max(0,System.currentTimeMillis()-runtimeStart)/1000)%60):"";String s=runtime.isEmpty()?"未接続":(activeGpu.isEmpty()?"接続状態を確認":activeGpu.replace(" / SHAPE_STANDARD","").replace(" / SHAPE_HIGHMEM"," High RAM"))+elapsed;homeGpu.setText(s);runtimeInfo.setText(s);homeConnect.setText(token.isEmpty()?"Googleでログイン":runtime.isEmpty()?"GPUを選ぶ":"GPU管理");quickGpu.setText(runtime.isEmpty()?"GPU":busy?"GPU 処理中":token.isEmpty()?"GPU 確認":"GPU 解放");}
     private void confirmRelease(){if(runtime.isEmpty()||busy||token.isEmpty())return;new AlertDialog.Builder(this).setTitle("GPUを解放").setMessage(executing?"実行中の生成も停止します。":"次回の生成時に再接続します。").setNegativeButton("取消",null).setPositiveButton("解放",(d,w)->releaseRuntime()).show();}
@@ -179,7 +184,36 @@ public class MainActivity extends Activity {
     private void deliverText(long gen,String value){ui(()->{if(gen!=generation||deliveredGen==gen)return;deliveredGen=gen;output.setText(value);if(chatPending){try{conversation.put(obj("role","user","content",pendingPrompt));conversation.put(obj("role","assistant","content",value));while(conversation.length()>20){conversation.remove(0);conversation.remove(0);}StringBuilder sb=new StringBuilder();for(int n=0;n<conversation.length()-1;n++){JSONObject m=conversation.getJSONObject(n);sb.append(m.optString("role").equals("user")?"あなた\n":"AI\n").append(m.optString("content")).append("\n\n");}chatHistory.setText(sb.toString().trim());chatHistory.setVisibility(View.VISIBLE);chatPending=false;prompt.setText("");}catch(Exception ignored){}}});}
     private void deliverImage(long gen,Bitmap bmp){ui(()->{if(gen!=generation)return;output.setText("");image.setImageBitmap(bmp);hasImage=true;saveImage.setVisibility(View.VISIBLE);});}
     private void ui(Runnable r){runOnUiThread(r);}
-    private void note(String s){ui(()->{String next=log.getText()+"\n"+s;log.setText(next.length()>24000?next.substring(next.length()-24000):next);});}
+    private String redactLog(String value){
+        String s=value==null?"":value;
+        String current=token;if(current!=null&&!current.isEmpty())s=s.replace(current,"[REDACTED]");
+        s=s.replaceAll("(?i)(Bearer\\s+)[A-Za-z0-9._~+/-]+=*","$1[REDACTED]");
+        s=s.replaceAll("\\b(?:hf_[A-Za-z0-9]{12,}|ya29\\.[A-Za-z0-9._-]+)","[REDACTED]");
+        return s.replaceAll("\\x1B\\[[0-?]*[ -/]*[@-~]","");
+    }
+    private void saveLog(){getPreferences(0).edit().putString("savedExecutionLog",logBuffer.toString()).apply();}
+    private void note(String s){String safe=redactLog(s);ui(()->{
+        if(logBuffer.length()>0)logBuffer.append('\n');logBuffer.append(safe);
+        if(logBuffer.length()>LOG_LIMIT)logBuffer.delete(0,logBuffer.length()-LOG_LIMIT);
+        if(dialogLog!=null)dialogLog.setText(logBuffer.toString());
+        clock.removeCallbacks(persistLog);clock.postDelayed(persistLog,500);
+    });}
+    private void copyLogs(){
+        if(logBuffer.length()==0){toast("ログはありません");return;}
+        android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        ClipData data=ClipData.newPlainText("Colab Studio 実行ログ",logBuffer.toString());
+        if(Build.VERSION.SDK_INT>=24){PersistableBundle extras=new PersistableBundle();extras.putBoolean("android.content.extra.IS_SENSITIVE",true);data.getDescription().setExtras(extras);}
+        clipboard.setPrimaryClip(data);toast("ログをコピーしました");
+    }
+    private void showLogs(){
+        LinearLayout content=column();content.setPadding(dp(16),dp(8),dp(16),dp(8));
+        LinearLayout actions=row();content.addView(actions);Button copy=button(actions,"全ログをコピー",v->copyLogs());primary(copy);copy.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        Button clear=button(actions,"消去",v->new AlertDialog.Builder(this).setMessage("端末に保存した実行ログを消去しますか？").setNegativeButton("取消",null).setPositiveButton("消去",(d,w)->{logBuffer.setLength(0);saveLog();if(dialogLog!=null)dialogLog.setText("");}).show());clear.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        caption(content,"直近10万文字を端末内に保存");
+        ScrollView scroll=new ScrollView(this);int viewHeight=Math.min(dp(400),getResources().getDisplayMetrics().heightPixels/2);content.addView(scroll,new LinearLayout.LayoutParams(-1,viewHeight));
+        TextView viewer=new TextView(this);viewer.setTextSize(12);viewer.setTextColor(INK);viewer.setTypeface(Typeface.MONOSPACE);viewer.setTextIsSelectable(true);viewer.setText(logBuffer.toString());scroll.addView(viewer);dialogLog=viewer;
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("実行ログ").setView(content).setPositiveButton("閉じる",null).create();d.setOnDismissListener(v->{if(dialogLog==viewer)dialogLog=null;});d.show();scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
+    }
     private void state(String s){ui(()->{status.setText(s);if(phase!=null)phase.setText(s);refreshRuntimeInfo();});}
     private void update(){ui(()->{boolean idle=!busy&&!executing&&!authPending&&!gpuDialog,auth=!token.isEmpty();enabled(connect,idle);enabled(refresh,idle&&auth);enabled(create,idle&&auth&&runtime.isEmpty()&&!specs.isEmpty());enabled(release,!busy&&auth&&!runtime.isEmpty());enabled(test,idle&&auth&&!runtime.isEmpty()&&!uncertain);enabled(text,idle);enabled(picture,idle);enabled(homeConnect,idle);enabled(modelPicker,idle);prompt.setEnabled(idle);enabled(quickGpu,!busy&&!authPending);refreshRuntimeInfo();});}
     private String certificateSha1(){
@@ -304,7 +338,7 @@ public class MainActivity extends Activity {
         if(idx<0||idx>=specs.size()||!runtime.isEmpty()||busy)return;
         JSONObject spec=specs.get(idx);String selectedGpu=spec.optString("accelerator")+" / "+spec.optString("shape");
         job(()->{
-            String id="studio-"+UUID.randomUUID().toString().substring(0,12);remember("runtimes/"+id);
+            String id="studio-"+UUID.randomUUID().toString().substring(0,12);remember("runtimes/"+id);note("GPU request: "+selectedGpu);
             state("GPUを起動中…");try{
                 JSONObject result=waitOp(api("POST","/v1beta/runtimes?runtimeId="+id+"&requestId="+UUID.randomUUID(),obj("runtimeSpec",spec)));
                 if(result.has("name"))remember(result.getString("name"));activeGpu=selectedGpu;runtimeStart=System.currentTimeMillis();getPreferences(0).edit().putLong("runtimeStart",runtimeStart).putString("activeGpu",activeGpu).apply();state("GPU接続済み");note("Runtime: "+runtime);
@@ -334,7 +368,8 @@ public class MainActivity extends Activity {
             +"try:\n    exec(compile("+pythonText(code)+", '<colab-studio>', 'exec'), globals())\n"
             +"    if studio_result is None: raise RuntimeError('Generation result missing')\n"
             +"except BaseException as studio_error:\n"
-            +"    studio_result={'kind':'error','text':type(studio_error).__name__+': '+str(studio_error)}\n"
+            +"    import traceback\n"
+            +"    studio_result={'kind':'error','text':type(studio_error).__name__+': '+str(studio_error),'traceback':traceback.format_exc()[-16000:]}\n"
             +"finally:\n"
             +"    with open('"+file+".tmp','w',encoding='utf-8') as studio_f: json.dump(studio_result,studio_f,ensure_ascii=False)\n"
             +"    os.replace('"+file+".tmp','"+file+"')\n"
@@ -362,7 +397,7 @@ public class MainActivity extends Activity {
                 if(bmp==null)throw new IOException("Invalid image data");
                 if(finish(gen,"画像生成完了 · GPU稼働中"))deliverImage(gen,bmp);
             }else if("error".equals(kind)){
-                if(finish(gen,"実行失敗 · GPU稼働中"))note(result.optString("text"));
+                if(finish(gen,"実行失敗 · GPU稼働中")){note(result.optString("text"));String trace=result.optString("traceback");if(!trace.isEmpty())note(trace);}
             }else throw new IOException("Unknown result format");
             if(gen==generation&&!executing){WebSocket ws=socket;if(ws!=null)ws.close(1000,"result received");}
             return;
@@ -399,7 +434,7 @@ public class MainActivity extends Activity {
                         for(String line:t.split("\n"))if(line.startsWith("STUDIO_STAGE:"))state(line.substring(13));
                         if(!persist&&!"stderr".equals(content.optString("name")))ui(()->{if(gen==generation)output.append(t);});
                     }
-                    if("error".equals(type)){failed=true;note(content.optString("ename")+": "+content.optString("evalue"));}
+                    if("error".equals(type)){failed=true;note(content.optString("ename")+": "+content.optString("evalue"));JSONArray trace=content.optJSONArray("traceback");if(trace!=null)for(int n=0;n<trace.length();n++)note(trace.optString(n));}
                     if("display_data".equals(type)||"execute_result".equals(type)){
                         JSONObject data=content.optJSONObject("data");
                         if(data!=null){
@@ -430,7 +465,7 @@ public class MainActivity extends Activity {
                         kernel="";finish(gen,sent?"接続エラー · ランタイムを解放してください":"接続エラー · 再試行可能");
                     }
                 }
-                @Override public void onFailure(WebSocket ws,Throwable e,Response r){disconnected("Jupyter接続切断: "+(r==null?e.getClass().getSimpleName():r.code()));}
+                @Override public void onFailure(WebSocket ws,Throwable e,Response r){disconnected("Jupyter接続切断: "+(r==null?e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage()):r.code()));}
                 @Override public void onClosed(WebSocket ws,int code,String reason){disconnected("Jupyter接続終了: "+code);}
             });
         }catch(Exception e){if(active(gen)){note(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());kernel="";finish(gen,"実行準備エラー · GPUの解放を確認");}}});
@@ -453,6 +488,8 @@ public class MainActivity extends Activity {
             if(!pic&&(!m.equals(chatModel)||!sys.equals(chatSystem))){conversationReset();chatModel=m;chatSystem=sys;}
             JSONArray messages=new JSONArray();if(!sys.isEmpty())messages.put(obj("role","system","content",sys));for(int i=0;i<conversation.length();i++)messages.put(conversation.get(i));messages.put(obj("role","user","content",p));
             pendingPrompt=p;chatPending=!pic;addModel(m,pic);
+            note("----- "+new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(new Date())+" -----");
+            note("Model: "+m+" | "+(pic?"Image "+w+"x"+h+" steps="+st+" cfg="+guidance+" seed="+sd:"Text max_tokens="+max+" temperature="+temperature));
             String head="import torch, gc, base64, json\nfrom IPython.display import display\nassert torch.cuda.is_available(), 'GPU unavailable'\nmodel_id="+pythonText(m)+"\nprompt="+pythonText(p)+"\n";
             String cleanup="    globals().pop('studio_model',None)\n    globals().pop('studio_pipe',None)\n    globals().pop('tok',None)\n    studio_loaded=None\n    gc.collect(); torch.cuda.empty_cache()\n";
             String code;
@@ -464,5 +501,6 @@ public class MainActivity extends Activity {
             launchGeneration(code);
         }catch(Exception e){chatPending=false;toast(e.getMessage()==null?"設定値を確認してください":e.getMessage());}
     }
-    @Override protected void onDestroy(){generation++;executing=false;super.onDestroy();if(socket!=null)socket.cancel();clock.removeCallbacks(timer);catalog.shutdownNow();recovery.shutdownNow();worker.shutdown();token="";}
+    @Override protected void onStop(){super.onStop();clock.removeCallbacks(persistLog);saveLog();}
+    @Override protected void onDestroy(){clock.removeCallbacks(persistLog);saveLog();generation++;executing=false;super.onDestroy();if(socket!=null)socket.cancel();clock.removeCallbacks(timer);catalog.shutdownNow();recovery.shutdownNow();worker.shutdown();token="";}
 }
