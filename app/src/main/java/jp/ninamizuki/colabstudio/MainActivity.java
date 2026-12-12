@@ -18,6 +18,7 @@ import java.util.concurrent.*;
 public class MainActivity extends Activity {
     private static final String API="https://colaboratory.googleapis.com";
     private static final String SCOPE="https://www.googleapis.com/auth/colaboratory";
+    private static final String EMAIL_SCOPE="https://www.googleapis.com/auth/userinfo.email";
     private static final MediaType JSON=MediaType.get("application/json");
     private final OkHttpClient http=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).readTimeout(60,TimeUnit.SECONDS).build();
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -71,7 +72,7 @@ public class MainActivity extends Activity {
     private String chatModel="",chatSystem="",pendingPrompt="";
     private volatile boolean chatPending=false;
     private final Handler clock=new Handler(Looper.getMainLooper());
-    private final Runnable timer=new Runnable(){public void run(){refreshRuntimeInfo();if(foreground&&!token.isEmpty()&&SystemClock.elapsedRealtime()-balanceAttempt>=60000)loadBalance(false);clock.postDelayed(this,1000);}};
+    private final Runnable timer=new Runnable(){public void run(){refreshRuntimeInfo();if(foreground&&!token.isEmpty()&&!balanceError.equals("HTTP 401")&&!balanceError.equals("HTTP 403")&&SystemClock.elapsedRealtime()-balanceAttempt>=60000)loadBalance(false);clock.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
@@ -132,7 +133,7 @@ public class MainActivity extends Activity {
         LinearLayout balance=card(p,0xfff4f7ff);LinearLayout bh=row();balance.addView(bh);TextView bl=title(bh,"CU残高",16);bl.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));homePlan=caption(bh,"未認証");
         balanceValue=title(balance,"— CU",36);balanceValue.setTextColor(GREEN);
         balanceDetails=caption(balance,"消費速度・セッション数");balanceUpdated=caption(balance,"Googleでログインすると取得を試みます");
-        LinearLayout ba=row();balance.addView(ba);balanceRefresh=button(ba,"更新",v->{if(token.isEmpty())authorize();else loadBalance(true);});primary(balanceRefresh);LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,-2,1);bp.rightMargin=dp(8);balanceRefresh.setLayoutParams(bp);
+        LinearLayout ba=row();balance.addView(ba);balanceRefresh=button(ba,"更新",v->{if(token.isEmpty()||balanceError.equals("HTTP 401")||balanceError.equals("HTTP 403"))authorize();else loadBalance(true);});primary(balanceRefresh);LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,-2,1);bp.rightMargin=dp(8);balanceRefresh.setLayoutParams(bp);
         balanceWeb=button(ba,"公式Colab",v->openColab());balanceWeb.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout actions=row();p.addView(actions);tile(actions,"文章生成","",GREEN,false,()->openMode(false));tile(actions,"画像生成","",PURPLE,true,()->openMode(true));
         Button models=button(p,"モデルを探す　›",v->showPage("library"));models.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
@@ -147,10 +148,10 @@ public class MainActivity extends Activity {
         balanceDetails.setText(Double.isFinite(cuRate)&&sessionCount>=0?String.format(Locale.US,"%.2f CU/時  ·  セッション %d件",cuRate,sessionCount):"消費速度・セッション数：未取得");
         String last=balanceAt>0?"取得 "+new java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date(balanceAt)):"";
         balanceUpdated.setText(balanceLoading?"更新中…":!balanceError.isEmpty()?(last.isEmpty()?"取得できません":last+" · 更新失敗")+"（公式Colabで確認）":!last.isEmpty()?last:token.isEmpty()?"Googleでログインしてください":"残高を更新してください");
-        balanceRefresh.setText(token.isEmpty()?"ログイン":balanceLoading?"更新中…":"更新");enabled(balanceRefresh,!balanceLoading&&!authPending&&(token.isEmpty()?!busy&&!executing:true));
+        boolean needsAuth=token.isEmpty()||balanceError.equals("HTTP 401")||balanceError.equals("HTTP 403");balanceRefresh.setText(balanceLoading?"更新中…":needsAuth?(token.isEmpty()?"ログイン":"再認証"):"更新");enabled(balanceRefresh,!balanceLoading&&!authPending&&(!needsAuth||(!busy&&!executing)));
     }
     private void loadBalance(boolean manualRefresh){
-        if(balanceLoading||token.isEmpty()||isDestroyed())return;
+        if(balanceLoading||token.isEmpty()||isDestroyed()||(!manualRefresh&&(balanceError.equals("HTTP 401")||balanceError.equals("HTTP 403"))))return;
         balanceAttempt=SystemClock.elapsedRealtime();balanceLoading=true;renderBalance();String requestToken=token;
         balanceWorker.execute(()->{
             try{
@@ -174,19 +175,32 @@ public class MainActivity extends Activity {
         LinearLayout pc=card(p,0xffffffff);prompt=field(pc,"メッセージを入力","");prompt.setMinLines(3);
         textOptions=column();pc.addView(textOptions);Button advanced=button(textOptions,"詳細設定　⌄",v->{});LinearLayout ta=column();ta.setVisibility(View.GONE);textOptions.addView(ta);advanced.setOnClickListener(v->ta.setVisibility(ta.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
         systemPrompt=field(ta,"システムプロンプト（任意）","");temp=numeric(ta,"Temperature","0.7",true);tokens=numeric(ta,"最大生成トークン","512",false);button(ta,"会話をリセット",v->{if(executing)return;conversationReset();output.setText("");});
-        LinearLayout imageGroup=column();pc.addView(imageGroup);imageOptions=imageGroup;LinearLayout ia=column();ia.setVisibility(View.GONE);button(imageGroup,"詳細設定　⌄",v->ia.setVisibility(ia.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));imageGroup.addView(ia);negative=field(ia,"ネガティブプロンプト（任意）","");LinearLayout sizes=row();ia.addView(sizes);LinearLayout wl=column(),hl=column();sizes.setGravity(Gravity.TOP);LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.rightMargin=dp(6);sizes.addView(wl,wp);sizes.addView(hl,new LinearLayout.LayoutParams(0,-2,1));width=numeric(wl,"幅","512",false);height=numeric(hl,"高さ","512",false);steps=numeric(ia,"Steps","4",false);cfg=numeric(ia,"CFG","0.0",true);seed=numeric(ia,"Seed（-1 = Random）","-1",false);
+        LinearLayout imageGroup=column();pc.addView(imageGroup);imageOptions=imageGroup;LinearLayout ia=column();ia.setVisibility(View.GONE);button(imageGroup,"詳細設定　⌄",v->ia.setVisibility(ia.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));imageGroup.addView(ia);negative=field(ia,"ネガティブプロンプト（任意）","");LinearLayout sizes=row();ia.addView(sizes);LinearLayout wl=column(),hl=column();sizes.setGravity(Gravity.TOP);LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.rightMargin=dp(6);sizes.addView(wl,wp);sizes.addView(hl,new LinearLayout.LayoutParams(0,-2,1));width=numeric(wl,"幅","512",false);height=numeric(hl,"高さ","512",false);steps=numeric(ia,"Steps","4",false);cfg=numeric(ia,"CFG","0.0",true);seed=numeric(ia,"Seed（-1 = Random）","-1",false);button(ia,"推奨設定に戻す",v->{defaultImageSettings(model.getText().toString());saveImageSettings(model.getText().toString());});
         text=button(pc,"送信　↑",v->generate(false));primary(text);picture=button(pc,"生成する",v->generate(true));accent(picture,PURPLE);
         phase=caption(p,"");phase.setVisibility(View.GONE);output=label(p,"",16);output.setTextIsSelectable(true);image=new ImageView(this);image.setAdjustViewBounds(true);p.addView(image,new LinearLayout.LayoutParams(-1,-2));saveImage=button(p,"画像を端末に保存",v->saveCurrentImage());saveImage.setVisibility(View.GONE);button(p,"実行ログ",v->showLogs());setMode(false);
     }
     private void setMode(boolean pic){
         imageMode=pic;genTitle.setText(pic?"画像生成":"文章生成");styleModeTabs();
-        model.setText(pic?imageModel:textModel);modelPicker.setText(shortModel(model.getText().toString())+"　⌄");prompt.setText(pic?imageDraft:textDraft);prompt.setHint(pic?"生成したい画像を説明":"メッセージを入力");textOptions.setVisibility(pic?View.GONE:View.VISIBLE);imageOptions.setVisibility(pic?View.VISIBLE:View.GONE);text.setVisibility(pic?View.GONE:View.VISIBLE);picture.setVisibility(pic?View.VISIBLE:View.GONE);chatHistory.setVisibility(!pic&&conversation.length()>0?View.VISIBLE:View.GONE);
+        model.setText(pic?imageModel:textModel);modelPicker.setText(shortModel(model.getText().toString())+"　⌄");if(pic)restoreImageSettings(imageModel);prompt.setText(pic?imageDraft:textDraft);prompt.setHint(pic?"生成したい画像を説明":"メッセージを入力");textOptions.setVisibility(pic?View.GONE:View.VISIBLE);imageOptions.setVisibility(pic?View.VISIBLE:View.GONE);text.setVisibility(pic?View.GONE:View.VISIBLE);picture.setVisibility(pic?View.VISIBLE:View.GONE);chatHistory.setVisibility(!pic&&conversation.length()>0?View.VISIBLE:View.GONE);
     }
     private String shortModel(String id){int slash=id.lastIndexOf('/');return slash>=0?id.substring(slash+1):id;}
     private void styleModeTabs(){for(Button b:new Button[]{modeText,modeImage}){boolean selected=(b==modeImage)==imageMode;b.setTextColor(selected?Color.WHITE:INK);b.setBackground(round(selected?(imageMode?PURPLE:GREEN):0xfff0f3f9,13,0));}}
-    private void selectModel(String id){model.setText(id);modelPicker.setText(shortModel(id)+"　⌄");if(imageMode){boolean turbo=id.toLowerCase(Locale.US).contains("turbo");boolean xl=id.toLowerCase(Locale.US).contains("xl");width.setText(xl&&!turbo?"1024":"512");height.setText(width.getText());steps.setText(turbo?"4":"25");cfg.setText(turbo?"0.0":"7.0");}rememberDraft();}
+    private String imageSettingKey(String id){return "imageSettings.v1."+id;}
+    private void defaultImageSettings(String id){
+        String lower=id.toLowerCase(Locale.US);boolean turbo=lower.contains("turbo");boolean xl=lower.contains("xl")||lower.contains("illustrious")||lower.contains("pony");
+        width.setText(xl&&!turbo?"1024":"512");height.setText(width.getText().toString());steps.setText(turbo?"4":xl?"30":"25");cfg.setText(turbo?"0.0":xl?"6.0":"7.0");seed.setText("-1");negative.setText("");
+    }
+    private void restoreImageSettings(String id){
+        defaultImageSettings(id);String raw=getPreferences(0).getString(imageSettingKey(id),"");
+        try{JSONObject v=new JSONObject(raw);width.setText(v.getString("width"));height.setText(v.getString("height"));steps.setText(v.getString("steps"));cfg.setText(v.getString("cfg"));seed.setText(v.getString("seed"));negative.setText(v.optString("negative"));}catch(Exception ignored){}
+    }
+    private void saveImageSettings(String id){
+        if(!validModel(id))return;
+        try{JSONObject v=obj("width",width.getText().toString(),"height",height.getText().toString(),"steps",steps.getText().toString(),"cfg",cfg.getText().toString(),"seed",seed.getText().toString(),"negative",negative.getText().toString());getPreferences(0).edit().putString(imageSettingKey(id),v.toString()).apply();}catch(Exception ignored){}
+    }
+    private void selectModel(String id){if(imageMode)saveImageSettings(model.getText().toString().trim());model.setText(id);modelPicker.setText(shortModel(id)+"　⌄");if(imageMode)restoreImageSettings(id);rememberDraft();}
     private void chooseModel(){if(executing||busy||authPending||gpuDialog)return;String[] ids=models(imageMode).toArray(new String[0]);String[] names=new String[ids.length+1];for(int i=0;i<ids.length;i++)names[i]=shortModel(ids[i]);names[ids.length]="モデルを探す・追加";new AlertDialog.Builder(this).setTitle("モデルを選択").setItems(names,(d,i)->{if(i==ids.length){libraryImages=imageMode;showPage("library");}else selectModel(ids[i]);}).setNegativeButton("取消",null).show();}
-    private void rememberDraft(){if(imageMode){imageModel=model.getText().toString().trim();imageDraft=prompt.getText().toString();}else{textModel=model.getText().toString().trim();textDraft=prompt.getText().toString();}getPreferences(0).edit().putString("textModel",textModel).putString("imageModel",imageModel).apply();}
+    private void rememberDraft(){if(imageMode){imageModel=model.getText().toString().trim();imageDraft=prompt.getText().toString();saveImageSettings(imageModel);}else{textModel=model.getText().toString().trim();textDraft=prompt.getText().toString();}getPreferences(0).edit().putString("textModel",textModel).putString("imageModel",imageModel).apply();}
     private void openMode(boolean pic){if(pic!=imageMode){if(executing||busy||authPending||gpuDialog){toast("処理中は生成モードを変更できません");showPage("gen");return;}rememberDraft();setMode(pic);output.setText("");image.setImageDrawable(null);hasImage=false;saveImage.setVisibility(View.GONE);}showPage("gen");}
     private void showPage(String key){currentPage=key;for(Map.Entry<String,View> e:pages.entrySet())e.getValue().setVisibility(e.getKey().equals(key)?View.VISIBLE:View.GONE);for(Map.Entry<String,Button> e:nav.entrySet()){boolean selected=e.getKey().equals(key);e.getValue().setTextColor(selected?GREEN:MUTED);e.getValue().setBackground(round(selected?0xffe9efff:0xffffffff,13,0));}if("library".equals(key))renderLibrary();if("runtime".equals(key))refreshRuntimeInfo();}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
@@ -197,7 +211,7 @@ public class MainActivity extends Activity {
     }
     private boolean validModel(String id){return id.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");}
     private String libKey(boolean pic){return pic?"imageLibrary":"textLibrary";}
-    private LinkedHashSet<String> models(boolean pic){LinkedHashSet<String> s=new LinkedHashSet<>();s.add(pic?"stabilityai/sd-turbo":"Qwen/Qwen2.5-0.5B-Instruct");s.add(pic?"stabilityai/sdxl-turbo":"Qwen/Qwen2.5-1.5B-Instruct");s.add(pic?"stable-diffusion-v1-5/stable-diffusion-v1-5":"Qwen/Qwen2.5-7B-Instruct");s.addAll(new TreeSet<>(getPreferences(0).getStringSet(libKey(pic),Collections.emptySet())));return s;}
+    private LinkedHashSet<String> models(boolean pic){LinkedHashSet<String> s=new LinkedHashSet<>();s.add(pic?"stabilityai/sd-turbo":"Qwen/Qwen2.5-0.5B-Instruct");s.add(pic?"stabilityai/stable-diffusion-xl-base-1.0":"Qwen/Qwen2.5-1.5B-Instruct");s.add(pic?"stable-diffusion-v1-5/stable-diffusion-v1-5":"Qwen/Qwen2.5-7B-Instruct");s.addAll(new TreeSet<>(getPreferences(0).getStringSet(libKey(pic),Collections.emptySet())));return s;}
     private void addModel(String id,boolean pic){Set<String> s=new HashSet<>(getPreferences(0).getStringSet(libKey(pic),Collections.emptySet()));s.add(id);getPreferences(0).edit().putStringSet(libKey(pic),s).apply();}
     private void modelRow(String id,String desc,boolean pic){LinearLayout item=card(libraryRows,0xffffffff);title(item,id,15);caption(item,desc);button(item,"このモデルを使う",v->{if(executing||busy||authPending||gpuDialog){toast("処理完了後にモデルを変更できます");return;}addModel(id,pic);openMode(pic);selectModel(id);});}
     private void renderLibrary(){if(libraryRows==null)return;libraryType.setText(libraryImages?"画像モデル　▾":"文章モデル　▾");libraryRows.removeAllViews();libraryHint.setText("保存済み・おすすめ候補（動作保証なし）");for(String id:models(libraryImages))modelRow(id,libraryImages?"Diffusers 候補 · VRAMに注意":"Transformers 候補 · VRAMに注意",libraryImages);}
@@ -283,7 +297,7 @@ public class MainActivity extends Activity {
         if(authPending||busy||executing)return;
         authPending=true;state("Google認可を開始…");update();
         try{
-            AuthorizationRequest req=AuthorizationRequest.builder().setRequestedScopes(Collections.singletonList(new Scope(SCOPE))).build();
+            AuthorizationRequest req=AuthorizationRequest.builder().setRequestedScopes(Arrays.asList(new Scope(SCOPE),new Scope(EMAIL_SCOPE))).build();
             Identity.getAuthorizationClient(this).authorize(req).addOnSuccessListener(r->{
                 if(r.hasResolution()){
                     state("Googleの認可画面でアカウントを選択してください");
@@ -545,6 +559,6 @@ public class MainActivity extends Activity {
         }catch(Exception e){chatPending=false;toast(e.getMessage()==null?"設定値を確認してください":e.getMessage());}
     }
     @Override protected void onStart(){super.onStart();foreground=true;if(!token.isEmpty())loadBalance(false);}
-    @Override protected void onStop(){foreground=false;super.onStop();clock.removeCallbacks(persistLog);saveLog();}
+    @Override protected void onStop(){foreground=false;super.onStop();if(model!=null)rememberDraft();clock.removeCallbacks(persistLog);saveLog();}
     @Override protected void onDestroy(){clock.removeCallbacks(persistLog);saveLog();generation++;executing=false;super.onDestroy();if(socket!=null)socket.cancel();clock.removeCallbacks(timer);balanceWorker.shutdownNow();catalog.shutdownNow();recovery.shutdownNow();worker.shutdown();token="";}
 }
