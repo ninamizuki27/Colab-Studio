@@ -68,6 +68,9 @@ public class MainActivity extends Activity {
     private volatile String driveAccess="";private volatile long driveAccessAt=0;
     private Runnable driveAfterAuth;
     private boolean directDriveReady(){return !driveAccess.isEmpty()&&SystemClock.elapsedRealtime()-driveAccessAt<35*60000L;}
+    private Button modelSourceButton,videoModelSourceButton;
+    private String modelSource(String id){String s=getPreferences(0).getString("modelSource.v2."+id,"web");return "drive".equals(s)&&driveSaved(id)?"drive":"local".equals(s)&&hasSavedCheckpoint(id)?"local":"web";}
+    private String sourceLabel(String id){String s=modelSource(id);return "drive".equals(s)?"Drive（任意）":"local".equals(s)?"保存ファイル（任意）":"Hugging Face（推奨）";}
     private boolean apiDriveSaved(String id){return getPreferences(0).getBoolean("driveApi.v1."+id,false);}
     private String selectedGenerationModel(){return videoMode?videoModel:model.getText().toString().trim();}
     private volatile boolean driveAuthInProgress=false;
@@ -144,7 +147,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 36\n");
+        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 37\n");
         renewalDay=Math.max(1,Math.min(31,getPreferences(0).getInt("renewalDay",4)));
         gpuPolicy=Math.max(0,Math.min(2,getPreferences(0).getInt("gpuPolicy",1)));releasePolicy=getPreferences(0).getInt("releasePolicy",5);
         runtime=getPreferences(0).getString("runtime","");useSessionApi=getPreferences(0).getBoolean("useSessionApi",false);sessionGpu=getPreferences(0).getString("sessionGpu","");sessionShape=getPreferences(0).getString("sessionShape","");
@@ -209,7 +212,7 @@ public class MainActivity extends Activity {
         LinearLayout actions=row();actions.setClipChildren(false);actions.setClipToPadding(false);p.addView(actions,new LinearLayout.LayoutParams(-1,-2));tile(actions,"文章","",GREEN,0,()->openMode(false));tile(actions,"画像","",PURPLE,1,()->openMode(true));tile(actions,"動画","",VIDEO_ORANGE,2,()->openVideo());
         Button models=button(p,"モデルを探す　›",v->showPage("library"));models.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         LinearLayout gpuCard=card(p,BG);LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);gpuCard.addView(head);TextView heading=title(head,"GPU",17);heading.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));homeGpu=label(head,"未接続",14);
-        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 36");
+        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 37");
     }
     private void openColab(){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://colab.research.google.com/")));}catch(Exception e){toast("ブラウザを開けませんでした");}}
     private void resetBalance(){budgetAccount="";budgetDate="";budgetOpening=Double.NaN;budgetTarget=Double.NaN;budgetEstimate=0;budgetSampleAt=0;budgetSampleRate=0;cuBalance=Double.NaN;cuRate=Double.NaN;sessionCount=-1;balanceAt=0;balanceError="";balanceLoading=false;renderBalance();}
@@ -295,7 +298,7 @@ public class MainActivity extends Activity {
     private void buildGeneration(){
         LinearLayout p=page("work");LinearLayout heading=row();heading.setGravity(Gravity.CENTER_VERTICAL);p.addView(heading);genTitle=title(heading,"Chat Studio",25);genTitle.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));Button change=button(heading,"種類を変更",v->showPage("gen"));change.setTextSize(12);change.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));genHint=caption(p,"");genHint.setVisibility(View.GONE);
         LinearLayout tabs=row();p.addView(tabs);tabs.setVisibility(View.GONE);modeText=button(tabs,"文章",v->openMode(false));modeImage=button(tabs,"画像",v->openMode(true));LinearLayout.LayoutParams mt=new LinearLayout.LayoutParams(0,-2,1);mt.rightMargin=dp(5);mt.bottomMargin=dp(12);modeText.setLayoutParams(mt);LinearLayout.LayoutParams mi=new LinearLayout.LayoutParams(0,-2,1);mi.leftMargin=dp(5);mi.bottomMargin=dp(12);modeImage.setLayoutParams(mi);
-        workBody=column();p.addView(workBody);LinearLayout mc=card(workBody,0xffffffff);workModelCard=mc;caption(mc,"モデル");model=field(mc,"Hugging Face モデル ID",textModel);model.setVisibility(View.GONE);modelPicker=button(mc,textModel,v->chooseModel());modelPicker.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        workBody=column();p.addView(workBody);LinearLayout mc=card(workBody,0xffffffff);workModelCard=mc;caption(mc,"モデル");model=field(mc,"Hugging Face モデル ID",textModel);model.setVisibility(View.GONE);modelPicker=button(mc,textModel,v->chooseModel());modelPicker.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);modelSourceButton=button(mc,"取得元：Hugging Face（推奨）",v->chooseModelSource(model.getText().toString().trim()));modelSourceButton.setTextSize(12);
         workResultCard=column();workBody.addView(workResultCard);chatHistory=label(workResultCard,"",14);chatHistory.setTextIsSelectable(true);chatHistory.setVisibility(View.GONE);
         LinearLayout pc=card(workBody,0xffffffff);workPromptCard=pc;prompt=field(pc,"メッセージを入力","");prompt.setMinLines(3);
         textOptions=column();pc.addView(textOptions);Button advanced=button(textOptions,"詳細設定　⌄",v->{});LinearLayout ta=column();ta.setVisibility(View.GONE);textOptions.addView(ta);advanced.setOnClickListener(v->ta.setVisibility(ta.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
@@ -320,7 +323,7 @@ public class MainActivity extends Activity {
     }
     private void setMode(boolean pic){
         imageMode=pic;genTitle.setText(pic?"Image Studio":"Chat Studio");styleModeTabs();workBody.removeView(workResultCard);workBody.addView(workResultCard,1);
-        model.setText(pic?imageModel:textModel);modelPicker.setText(shortModel(model.getText().toString())+"　⌄");if(pic)restoreImageSettings(imageModel);prompt.setText(pic?imageDraft:textDraft);prompt.setHint(pic?"生成したい画像を説明":"メッセージを入力");textOptions.setVisibility(pic?View.GONE:View.VISIBLE);imageOptions.setVisibility(pic?View.VISIBLE:View.GONE);text.setVisibility(pic?View.GONE:View.VISIBLE);picture.setVisibility(pic?View.VISIBLE:View.GONE);chatHistory.setVisibility(!pic&&conversation.length()>0?View.VISIBLE:View.GONE);if(pic){renderTags();renderImageControls();}else{imageThumbs.removeAllViews();imageSeedInfo.setVisibility(View.GONE);variationButton.setVisibility(View.GONE);restoreImageButton.setVisibility(View.GONE);}
+        model.setText(pic?imageModel:textModel);modelPicker.setText(shortModel(model.getText().toString())+"　⌄");refreshSourceButtons();if(pic)restoreImageSettings(imageModel);prompt.setText(pic?imageDraft:textDraft);prompt.setHint(pic?"生成したい画像を説明":"メッセージを入力");textOptions.setVisibility(pic?View.GONE:View.VISIBLE);imageOptions.setVisibility(pic?View.VISIBLE:View.GONE);text.setVisibility(pic?View.GONE:View.VISIBLE);picture.setVisibility(pic?View.VISIBLE:View.GONE);chatHistory.setVisibility(!pic&&conversation.length()>0?View.VISIBLE:View.GONE);if(pic){renderTags();renderImageControls();}else{imageThumbs.removeAllViews();imageSeedInfo.setVisibility(View.GONE);variationButton.setVisibility(View.GONE);restoreImageButton.setVisibility(View.GONE);}
     }
     private String shortModel(String id){int sep=id.indexOf("::");if(sep>=0)return shortModel(id.substring(0,sep))+" / "+id.substring(sep+2);int slash=id.lastIndexOf('/');return slash>=0?id.substring(slash+1):id;}
     private void styleModeTabs(){for(Button b:new Button[]{modeText,modeImage}){boolean selected=(b==modeImage)==imageMode;b.setTextColor(selected?Color.WHITE:INK);b.setBackground(round(selected?(imageMode?PURPLE:GREEN):0xfff0f3f9,13,0));}}
@@ -337,7 +340,7 @@ public class MainActivity extends Activity {
         if(!validModel(id))return;
         try{JSONObject v=obj("width",width.getText().toString(),"height",height.getText().toString(),"steps",steps.getText().toString(),"cfg",cfg.getText().toString(),"seed",seed.getText().toString(),"negative",negative.getText().toString(),"sampler",imageSampler,"count",imageCount,"strength",imageStrength.getText().toString());getPreferences(0).edit().putString(imageSettingKey(id),v.toString()).apply();}catch(Exception ignored){}
     }
-    private void selectModel(String id){if(imageMode)saveImageSettings(model.getText().toString().trim());model.setText(id);modelPicker.setText(shortModel(id)+"　⌄");if(imageMode)restoreImageSettings(id);rememberDraft();}
+    private void selectModel(String id){if(imageMode)saveImageSettings(model.getText().toString().trim());model.setText(id);modelPicker.setText(shortModel(id)+"　⌄");refreshSourceButtons();if(imageMode)restoreImageSettings(id);rememberDraft();}
     private void chooseModel(){if(executing||busy||authPending||gpuDialog)return;String[] ids=models(imageMode).toArray(new String[0]);String[] names=new String[ids.length+1];for(int i=0;i<ids.length;i++)names[i]=shortModel(ids[i]);names[ids.length]="モデルを探す・追加";new AlertDialog.Builder(this).setTitle("モデルを選択").setItems(names,(d,i)->{if(i==ids.length){libraryImages=imageMode;libraryVideo=false;showPage("library");}else selectModel(ids[i]);}).setNegativeButton("取消",null).show();}
     private void rememberDraft(){if(imageMode){imageModel=model.getText().toString().trim();imageDraft=prompt.getText().toString();saveImageSettings(imageModel);}else{textModel=model.getText().toString().trim();textDraft=prompt.getText().toString();}getPreferences(0).edit().putString("textModel",textModel).putString("imageModel",imageModel).apply();}
     private boolean workspaceLocked(){return executing||busy||authPending||gpuDialog||storageBusy||queuedCode!=null;}
@@ -422,7 +425,7 @@ public class MainActivity extends Activity {
         LinearLayout p=page("video");LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);p.addView(header);
         TextView title=title(header,"Video Studio",25);title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));Button back=button(header,"種類を変更",v->showPage("gen"));back.setTextSize(12);back.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
         LinearLayout mc=card(p,0xfffff4ef);caption(mc,"生成方式");videoType=button(mc,"文章から動画",v->new AlertDialog.Builder(this).setTitle("動画の作り方").setItems(new String[]{"文章から動画","画像から動画"},(d,i)->{videoFromImage=i==1;if(videoFromImage&&WAN.equals(videoModel)){videoModel=WAN22;applyVideoPreset(1);}renderVideoMode();}).show());
-        videoModelButton=button(mc,"",v->chooseVideoModel());videoHint=caption(mc,"");
+        videoModelButton=button(mc,"",v->chooseVideoModel());videoHint=caption(mc,"");videoModelSourceButton=button(mc,"取得元：Hugging Face（推奨）",v->chooseModelSource(videoModel));videoModelSourceButton.setTextSize(12);
         videoSourceGroup=column();mc.addView(videoSourceGroup);videoSourcePreview=new ImageView(this);videoSourcePreview.setAdjustViewBounds(true);videoSourcePreview.setMaxHeight(dp(220));videoSourcePreview.setVisibility(View.GONE);videoSourceGroup.addView(videoSourcePreview,new LinearLayout.LayoutParams(-1,-2));
         videoImageButton=button(videoSourceGroup,"開始画像を選択",v->{if(workspaceLocked())return;Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(pick,VIDEO_PICK);}catch(Exception e){toast("画像選択を開けません");}});
         LinearLayout pc=card(p,BG);caption(pc,"プロンプト");videoPrompt=field(pc,"動き・カメラ・場面を説明","");videoPrompt.setMinLines(3);
@@ -438,6 +441,7 @@ public class MainActivity extends Activity {
         String previous=getPreferences(0).getString("lastVideo","");if(previous.matches("studio-video-[a-f0-9-]+\\.mp4")){File file=new File(getFilesDir(),previous);if(file.isFile())showVideo(file);}
     }
     private void renderVideoMode(){
+        if(videoModelSourceButton!=null)videoModelSourceButton.setText("取得元："+sourceLabel(videoModel)+"　⌄");
         videoType.setText(videoFromImage?"画像から動画　⌄":"文章から動画　⌄");
         if(videoFromImage&&WAN.equals(videoModel))videoModel=WAN22;
         videoModelButton.setText((WAN22.equals(videoModel)?"Wan 2.2 · 5B（品質重視）":WAN.equals(videoModel)?"Wan 2.1 · 1.3B":"LTX-Video · 2B")+"　⌄");
@@ -658,7 +662,7 @@ public class MainActivity extends Activity {
         LinearLayout p=page("library");title(p,"モデルライブラリ",25);
         LinearLayout cloud=card(p,0xfff4f7ff);title(cloud,"Google Drive",18);
         driveConnect=button(cloud,"Driveに接続",v->connectModelDrive());
-        caption(cloud,"Drive API · 接続はGPU不要、保存・復元はColabから直接転送");
+        caption(cloud,"任意のバックアップ · 通常生成はHugging Faceから取得（推奨）");
         storageStatus=caption(cloud,"端末保存は画像チェックポイント対応");
         storageCancel=button(cloud,"ダウンロードを中止",v->{Call call=storageCall;if(call!=null)call.cancel();});storageCancel.setVisibility(View.GONE);
         LinearLayout filters=row();p.addView(filters);
@@ -677,12 +681,23 @@ public class MainActivity extends Activity {
     private boolean isVideoModel(String id){return WAN.equals(id)||WAN22.equals(id)||LTX.equals(id);}
     private void modelRow(String id,String desc,boolean pic){
         boolean vid=libraryVideo;LinearLayout item=card(libraryRows,0xffffffff);title(item,shortModel(id),17);caption(item,id);caption(item,desc);
-        if(driveSaved(id))caption(item,"Drive保存記録 · "+getPreferences(0).getString(driveKey(id),"")+"（接続時に確認）");
-        if(pic&&hasSavedCheckpoint(id))caption(item,"端末 / ファイル選択による保存済み");
+        if(driveSaved(id))caption(item,"Driveバックアップ · "+getPreferences(0).getString(driveKey(id),"")+"（接続時に確認）");
+        if(pic&&hasSavedCheckpoint(id))caption(item,"端末 / ファイル選択による保存済み");if(driveSaved(id)||hasSavedCheckpoint(id))button(item,"取得元："+sourceLabel(id)+"　⌄",v->chooseModelSource(id));
         button(item,"このモデルを使う",v->{if(workspaceLocked()){toast("処理完了後にモデルを変更できます");return;}if(vid){if(!isVideoModel(id)){toast("未対応の動画モデル");return;}videoModel=id;if(WAN.equals(id))videoFromImage=false;applyVideoPreset(1);renderVideoMode();openVideo();return;}if(pic&&!id.contains("::")&&!hasSavedCheckpoint(id)&&!driveSaved(id))inspectImageModel(id);else{addModel(id,pic);openMode(pic);selectModel(id);}});
         LinearLayout actions=row();item.addView(actions);
         Button cloud=button(actions,driveSaved(id)?"Driveを確認・更新":"Driveへ保存",v->saveDriveModel(id,pic,vid));cloud.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         if(pic){Button local=button(actions,hasSavedCheckpoint(id)?"端末ファイル管理":"端末に保存",v->checkpointMenu(id));local.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));}
+    }
+    private void refreshSourceButtons(){if(modelSourceButton!=null)modelSourceButton.setText("取得元："+sourceLabel(model.getText().toString().trim())+"　⌄");if(videoModelSourceButton!=null)videoModelSourceButton.setText("取得元："+sourceLabel(videoModel)+"　⌄");}
+    private void chooseModelSource(String id){
+        if(workspaceLocked()||!validModel(id))return;
+        ArrayList<String> values=new ArrayList<>(),names=new ArrayList<>();
+        values.add("web");names.add("Hugging Face（推奨・通常生成）");
+        if(driveSaved(id)){values.add("drive");names.add("Driveの保存済みモデル（低速の場合あり）");}
+        if(hasSavedCheckpoint(id)){values.add("local");names.add("端末の登録済みファイル（転送が必要）");}
+        new AlertDialog.Builder(this).setTitle("モデルの取得元").setSingleChoiceItems(names.toArray(new String[0]),values.indexOf(modelSource(id)),(d,i)->{
+            getPreferences(0).edit().putString("modelSource.v2."+id,values.get(i)).apply();refreshSourceButtons();if("library".equals(currentPage))renderLibrary();d.dismiss();
+        }).setNegativeButton("取消",null).show();
     }
     private void connectMountedDrive(){
         if(workspaceLocked()){toast("処理完了後に接続してください");return;}
@@ -990,7 +1005,7 @@ public class MainActivity extends Activity {
         button(advanced,"生成通知を許可",v->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},240);else toast("通知は許可済みです");});refresh=button(advanced,"GPU候補を更新",v->loadSpecs());test=button(advanced,"GPU接続テスト",v->execute("import torch\nprint(torch.__version__)\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"));
         project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",DEFAULT_PROJECT));manual=field(advanced,"テスト用 OAuth アクセストークン","");manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return;token=manual.getText().toString().trim();manual.setText("");resetBalance();loadBalance(false);loadSpecs();});TextView cert=caption(advanced,"パッケージ: "+getPackageName()+"\nSHA-1: "+certificateSha1());cert.setTextIsSelectable(true);
-        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 36");
+        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 37");
     }
     private void refreshRuntimeInfo(){if(homePlan==null||runtimeInfo==null)return;if(gpuPolicyButton!=null){gpuPolicyButton.setText("自動選択："+gpuPolicyNames[gpuPolicy]+"　⌄");releasePolicyButton.setText("解放："+releasePolicyName()+"　⌄");enabled(gpuPolicyButton,!busy&&!executing&&!gpuDialog);enabled(releasePolicyButton,!busy&&!executing&&!gpuDialog);}if(connectionMode!=null){connectionMode.setText("接続方式："+(useSessionApi?"Colabセッション":"公開API")+"　⌄");connectionMode.setVisibility(runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(connectionMode,!busy&&!executing&&!authPending&&runtime.isEmpty());}homePlan.setText(token.isEmpty()?"未認証":plan);String elapsed=runtimeStart>0?String.format(Locale.US," · %02d:%02d",Math.max(0,System.currentTimeMillis()-runtimeStart)/60000,(Math.max(0,System.currentTimeMillis()-runtimeStart)/1000)%60):"";String s=runtime.isEmpty()?"未接続":(activeGpu.isEmpty()?"接続状態を確認":activeGpu.replace(" / SHAPE_STANDARD","").replace(" / SHAPE_HIGHMEM"," High RAM"))+elapsed;if(busy&&!runtime.isEmpty()&&runtimeStart==0)s="起動確認中";else if(uncertain&&!runtime.isEmpty())s="状態未確認";homeGpu.setText(s);String idleInfo="";if(!runtime.isEmpty()&&!executing&&!busy&&!uncertain&&idleSince>0&&releasePolicy>=0){long left=Math.max(0,idleDelay()- (SystemClock.elapsedRealtime()-idleSince));idleInfo=String.format(Locale.US,"\n自動解放まで %d:%02d",left/60000,left/1000%60);}runtimeInfo.setText(s+idleInfo);homeConnect.setText(token.isEmpty()?"Googleでログイン":runtime.isEmpty()?"GPUを選ぶ":"GPU管理");quickGpu.setText(runtime.isEmpty()?"GPU":busy?"処理中":token.isEmpty()?"GPU確認":"GPU解放");}
     private void chooseGpuPolicy(){new AlertDialog.Builder(this).setTitle("GPU自動選択").setSingleChoiceItems(gpuPolicyNames,gpuPolicy,(d,i)->{gpuPolicy=i;getPreferences(0).edit().putInt("gpuPolicy",i).apply();refreshRuntimeInfo();d.dismiss();}).setNegativeButton("取消",null).show();}
@@ -1210,7 +1225,7 @@ public class MainActivity extends Activity {
     private void createRuntime(){chooseGpu(null);}
     private void launchGeneration(String code){
         if(busy||executing||gpuDialog)return;
-        if(apiDriveSaved(selectedGenerationModel())&&!directDriveReady()){chatPending=false;toast("保存済みモデルを使うにはDriveに再接続してください");showPage("library");authorizeDrive(null);return;}
+        if("drive".equals(modelSource(selectedGenerationModel()))&&apiDriveSaved(selectedGenerationModel())&&!directDriveReady()){chatPending=false;toast("保存済みモデルを使うにはDriveに再接続してください");showPage("library");authorizeDrive(null);return;}
         if(uncertain){chatPending=false;stopTransfer();toast("GPUを解放してから再試行してください");showPage("runtime");return;}
         if(token.isEmpty()||(runtime.isEmpty()&&specs.isEmpty())){
             queuedCode=code;
@@ -1406,13 +1421,13 @@ public class MainActivity extends Activity {
     }
     private void execute(String code,boolean persist){
         if(executing||busy||uncertain||runtime.isEmpty()||storageBusy)return;
-        specialJob=code.startsWith("# STUDIO_MOUNT")?"mount":code.startsWith("# STUDIO_CACHE")?"cache":"";activeWork=persist&&specialJob.isEmpty()?draftWork:null;final boolean special=!specialJob.isEmpty(),mountJob="mount".equals(specialJob),apiCacheJob=code.startsWith("# STUDIO_CACHE_API");driveAuthInProgress=false;videoJob=persist&&videoMode&&!special;final String requestedModel=persist&&!special?(videoJob?videoModel:model.getText().toString().trim()):"";final boolean apiRestore=persist&&!special&&apiDriveSaved(requestedModel),needsDriveAccess=apiCacheJob||apiRestore;final String driveCredential=needsDriveAccess&&directDriveReady()?driveAccess:"";if(needsDriveAccess&&driveCredential.isEmpty()){toast("Driveに再接続してください");showPage("library");armIdle();return;}final String selectedSavedModel=persist&&imageMode&&!videoJob&&!special&&!apiRestore&&!(runtime.equals(driveReadyRuntime)&&driveSaved(requestedModel))?requestedModel:"";
+        specialJob=code.startsWith("# STUDIO_MOUNT")?"mount":code.startsWith("# STUDIO_CACHE")?"cache":"";activeWork=persist&&specialJob.isEmpty()?draftWork:null;final boolean special=!specialJob.isEmpty(),mountJob="mount".equals(specialJob),apiCacheJob=code.startsWith("# STUDIO_CACHE_API");driveAuthInProgress=false;videoJob=persist&&videoMode&&!special;final String requestedModel=persist&&!special?(videoJob?videoModel:model.getText().toString().trim()):"";final String sourceMode=special?"web":modelSource(requestedModel);final boolean apiRestore=persist&&!special&&"drive".equals(sourceMode)&&apiDriveSaved(requestedModel),mountRestore=persist&&!special&&"drive".equals(sourceMode)&&!apiRestore,needsDriveAccess=apiCacheJob||apiRestore;final String driveCredential=needsDriveAccess&&directDriveReady()?driveAccess:"";if(needsDriveAccess&&driveCredential.isEmpty()){toast("Driveに再接続してください");showPage("library");armIdle();return;}if(mountRestore&&!runtime.equals(driveReadyRuntime)){toast("旧方式のDrive保存です。通常取得に戻すかDriveへ保存し直してください");showPage("library");armIdle();return;}final String selectedSavedModel=persist&&imageMode&&!videoJob&&!special&&"local".equals(sourceMode)?requestedModel:"";if(persist&&!special)note("Model source: "+sourceMode+" · "+requestedModel);
         idleSince=0;beginTransfer();executing=true;recoveryNotice=false;long gen=++generation;String target=runtime;if(special){storageMessage(mountJob?"Drive接続中…":"モデル保存中…");}else if(videoJob){videoView.pause();videoResultInfo.setText("生成中 · 前回の動画は保存可能");}else{output.setText("");image.setImageDrawable(null);image.setVisibility(View.GONE);hasImage=false;saveImage.setVisibility(View.GONE);animateImage.setVisibility(View.GONE);clearImageResults();}state("実行準備中…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);update();
         saveProject();worker.execute(()->{try{
             JSONObject c=connectionFor(target);
             if(!active(gen))return;
             String localFile=selectedSavedModel.isEmpty()?"":uploadSavedCheckpoint(gen,target,selectedSavedModel,c);
-            String actualCode="import base64\nstudio_local_checkpoint="+pythonText(localFile)+"\nstudio_local_size="+(localFile.isEmpty()?0:uploadedSize)+"\nstudio_requested_model="+pythonText(localFile.isEmpty()?requestedModel:"")+"\n"+(special?"studio_cached_path=''\n":apiRestore?driveApiCode(false):driveCacheReadCode())+code;
+            String actualCode="import base64\nstudio_local_checkpoint="+pythonText(localFile)+"\nstudio_local_size="+(localFile.isEmpty()?0:uploadedSize)+"\nstudio_requested_model="+pythonText(localFile.isEmpty()?requestedModel:"")+"\n"+(apiRestore?driveApiCode(false):mountRestore?driveCacheReadCode():"studio_cached_path=''\n")+code;
             if(!localFile.isEmpty())c=connectionFor(target);
             if(!active(gen))return;
             final JSONObject driveConn=c;
