@@ -1,0 +1,9 @@
+# Colab Studio 0.1 - verification
+Public API reference: https://developers.google.com/colab/api/reference/rest
+1. Enable Colab API (colaboratory.googleapis.com) in a Google Cloud quota project. Ensure the signed-in user has serviceusage.services.use permission (Service Usage Consumer). Enter the project ID in the app.
+2. Configure the OAuth consent screen and add your Google account as a test user if needed. Create an Android OAuth client for jp.ninamizuki.colabstudio and the APK signing certificate SHA-1 (see Actions artifact signing-fingerprint.txt). Debug signatures can change across clean CI builds; production signing needs a stable private key. No client secret is embedded.
+3. Authorize in the app. A temporary Colab-scope OAuth access token from your own correctly registered client is also accepted in memory for diagnosis. Never share a token or commit it.
+4. Choose an eligible GPU, confirm creation, then run GPU connection test. Confirm device output before trying generation. If the runtime does not contain transformers/diffusers, a later dependency setup is needed.
+5. Text default: Qwen/Qwen2.5-0.5B-Instruct. Image default: stabilityai/sd-turbo. Compatible public Hugging Face causal language model or Diffusers text-to-image pipeline only; gated models, GGUF, custom remote code, LoRA and model-specific settings are not supported yet. Model downloads may take time and consume CU. Review model licenses.
+6. Always release the runtime using the app. If the app fails or loses authorization, use https://colab.research.google.com/ (Manage sessions) to check and delete the runtime. Runtime name is persisted locally for recovery; access and proxy tokens are not persisted. No automatic renewal or idle shutdown yet.
+7. Test checklist: authentication, GPU list, create, torch output, small text, image, release, check session list. No live Colab credentials are available to CI.
