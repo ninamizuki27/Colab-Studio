@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private volatile String token="", runtime="", kernel="", kernelRuntime="";
     private volatile WebSocket socket;
     private volatile boolean executing=false, busy=false;
+    private boolean authPending=false;
     private EditText project, model, prompt, manual;
     private TextView status, log, output;
     private ImageView image;
@@ -40,16 +41,20 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setClipToPadding(false);
         scroll.setPadding(0, getResources().getIdentifier("status_bar_height","dimen","android")==0?24:getResources().getDimensionPixelSize(getResources().getIdentifier("status_bar_height","dimen","android")),0,80);
-        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(20),dp(12),dp(20),dp(24)); root.setBackgroundColor(0xfff5f5f1); scroll.addView(root); setContentView(scroll);
-        label(root,"COLAB / STUDIO",26); label(root,"公式 API 接続テスト · 0.1",14);
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(20),dp(12),dp(20),dp(24)); root.setBackgroundColor(0xfff5f5f1); root.setFocusableInTouchMode(true); scroll.addView(root); setContentView(scroll); root.requestFocus(); getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        label(root,"COLAB / STUDIO",26); label(root,"公式 API 接続テスト · 0.1.1",14);
         status=label(root,"未認証",17);
         runtime=getPreferences(0).getString("runtime","");
         if(!runtime.isEmpty()) status.setText("前回のランタイム: "+runtime);
-        project=field(root,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",""));
-        connect=button(root,"Google アカウントで認可",v->authorize());
-        manual=field(root,"テスト用 OAuth アクセストークン（任意）","");
+        connect=button(root,"Googleでログイン",v->authorize());
+        LinearLayout advanced=new LinearLayout(this); advanced.setOrientation(LinearLayout.VERTICAL); advanced.setVisibility(View.GONE);
+        button(root,"接続の詳細設定・診断",v->advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
+        root.addView(advanced);
+        project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",""));
+        manual=field(advanced,"テスト用 OAuth アクセストークン（任意）","");
         manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        button(root,"一時トークンで認可をテスト",v->{if(busy||executing)return; token=manual.getText().toString().trim(); manual.setText(""); loadSpecs();});
+        button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return; token=manual.getText().toString().trim(); manual.setText(""); loadSpecs();});
+        TextView cert=label(advanced,"パッケージ: "+getPackageName()+"\nSHA-1: "+certificateSha1(),12);cert.setTextIsSelectable(true);
         refresh=button(root,"GPU候補を更新",v->loadSpecs());
         gpu=new Spinner(this); root.addView(gpu,new LinearLayout.LayoutParams(-1,dp(52)));
         create=button(root,"ランタイムを起動",v->createRuntime());
@@ -73,19 +78,56 @@ public class MainActivity extends Activity {
     private void ui(Runnable r){runOnUiThread(r);}
     private void note(String s){ui(()->{String next=log.getText()+"\n"+s;log.setText(next.length()>24000?next.substring(next.length()-24000):next);});}
     private void state(String s){ui(()->status.setText(s));}
-    private void update(){ui(()->{boolean idle=!busy&&!executing;boolean auth=!token.isEmpty();connect.setEnabled(idle);refresh.setEnabled(idle&&auth);create.setEnabled(idle&&auth&&runtime.isEmpty()&&!specs.isEmpty());release.setEnabled(!busy&&auth&&!runtime.isEmpty());test.setEnabled(idle&&auth&&!runtime.isEmpty());text.setEnabled(test.isEnabled());picture.setEnabled(test.isEnabled());});}
+    private void update(){ui(()->{boolean idle=!busy&&!executing&&!authPending;boolean auth=!token.isEmpty();connect.setEnabled(idle&&!authPending);refresh.setEnabled(idle&&auth);create.setEnabled(idle&&auth&&runtime.isEmpty()&&!specs.isEmpty());release.setEnabled(!busy&&auth&&!runtime.isEmpty());test.setEnabled(idle&&auth&&!runtime.isEmpty());text.setEnabled(test.isEnabled());picture.setEnabled(test.isEnabled());});}
+    private String certificateSha1(){
+        try{
+            android.content.pm.Signature[] sig=getPackageManager().getPackageInfo(getPackageName(),android.content.pm.PackageManager.GET_SIGNATURES).signatures;
+            byte[] digest=java.security.MessageDigest.getInstance("SHA-1").digest(sig[0].toByteArray());
+            StringBuilder s=new StringBuilder();
+            for(byte n:digest){if(s.length()>0)s.append(":");s.append(String.format(java.util.Locale.US,"%02X",n&255));}
+            return s.toString();
+        }catch(Exception e){return "取得失敗";}
+    }
+    private void authError(String message){
+        authPending=false;state("Google認可未完了");note(message);update();
+        if(!isFinishing())new AlertDialog.Builder(this).setTitle("Google認可を完了できませんでした").setMessage(message+"\n\nエラー番号が10の場合はOAuthクライアント登録とAPK署名を確認してください。トークンやパスワードの共有は不要です。").setPositiveButton("閉じる",null).show();
+    }
+    private String authCode(Exception e){
+        if(e instanceof com.google.android.gms.common.api.ApiException){
+            int code=((com.google.android.gms.common.api.ApiException)e).getStatusCode();
+            return "Google Play services: "+code+" ("+com.google.android.gms.common.api.CommonStatusCodes.getStatusCodeString(code)+")";
+        }
+        return e.getClass().getSimpleName();
+    }
     private void authorize(){
-        AuthorizationRequest req=AuthorizationRequest.builder().setRequestedScopes(Collections.singletonList(new Scope(SCOPE))).build();
-        Identity.getAuthorizationClient(this).authorize(req).addOnSuccessListener(r->{
-            if(r.hasResolution()){try{startIntentSenderForResult(r.getPendingIntent().getIntentSender(),101,null,0,0,0);}catch(Exception e){note("認可画面を開けません");}}
-            else accept(r);
-        }).addOnFailureListener(e->note("Google認可失敗: "+e.getClass().getSimpleName()+" "+e.getMessage()));
+        if(authPending||busy||executing)return;
+        authPending=true;state("Google認可を開始…");update();
+        try{
+            AuthorizationRequest req=AuthorizationRequest.builder().setRequestedScopes(Collections.singletonList(new Scope(SCOPE))).build();
+            Identity.getAuthorizationClient(this).authorize(req).addOnSuccessListener(r->{
+                if(r.hasResolution()){
+                    state("Googleの認可画面でアカウントを選択してください");
+                    try{startIntentSenderForResult(r.getPendingIntent().getIntentSender(),101,null,0,0,0);}catch(Exception e){authError("認可画面を開けません: "+authCode(e));}
+                }else accept(r);
+            }).addOnFailureListener(e->authError("認可開始失敗: "+authCode(e)));
+        }catch(Exception e){authError("認可開始失敗: "+authCode(e));}
     }
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
-        if(req==101&&res==RESULT_OK){try{accept(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));}catch(Exception e){note("認可失敗: "+e.getMessage());}}
+        if(req!=101)return;
+        if(data==null){authError("Googleの認可画面から結果データが返りませんでした (resultCode="+res+")。キャンセル、またはOAuth設定の問題が考えられます。");return;}
+        try{
+            AuthorizationResult result=Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data);
+            if(res!=RESULT_OK){authError("認可画面が完了しませんでした (resultCode="+res+")");return;}
+            accept(result);
+        }catch(Exception e){authError("認可結果: "+authCode(e)+" / resultCode="+res);}
     }
-    private void accept(AuthorizationResult r){token=r.getAccessToken()==null?"":r.getAccessToken();if(token.isEmpty()){note("アクセストークンなし");return;}loadSpecs();}
+    private void accept(AuthorizationResult r){
+        authPending=false;
+        token=r.getAccessToken()==null?"":r.getAccessToken();
+        if(token.isEmpty()){authError("アクセストークンが返りませんでした");return;}
+        state("Google認可成功 · Colab API接続中…");note("Google認可成功。Colab APIへ接続します。");update();loadSpecs();
+    }
     private void saveProject(){quota=project.getText().toString().trim();getPreferences(0).edit().putString("project",quota).apply();}
     private void remember(String r){runtime=r;getPreferences(0).edit().putString("runtime",r).commit();}
     private JSONObject obj(Object... kv)throws JSONException{JSONObject o=new JSONObject();for(int i=0;i<kv.length;i+=2)o.put((String)kv[i],kv[i+1]);return o;}
