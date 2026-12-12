@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="StudioTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#8246F5</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:alertDialogTheme">@style/StudioDialogTheme</item>
+    </style>
+    <style name="StudioDialogTheme" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#8246F5</item>
+        <item name="android:colorControlActivated">#8246F5</item>
+        <item name="android:colorControlHighlight">#228246F5</item>
+        <item name="android:colorControlNormal">#797382</item>
+        <item name="android:textColorPrimary">#171A22</item>
+        <item name="android:textColorSecondary">#696373</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowMinWidthMajor">75%</item>
+        <item name="android:windowMinWidthMinor">90%</item>
+    </style>
+</resources>
