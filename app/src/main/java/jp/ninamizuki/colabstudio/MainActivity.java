@@ -31,7 +31,8 @@ public class MainActivity extends Activity {
     private ImageView image;
     private Spinner gpu;
     private Button create, release, test, text, picture, connect, refresh;
-    private String quota="";
+    private static final String DEFAULT_PROJECT="colab-studio-517512";
+    private String quota=DEFAULT_PROJECT;
     private final String session=UUID.randomUUID().toString();
     private long generation=0;
 
@@ -42,7 +43,7 @@ public class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setClipToPadding(false);
         scroll.setPadding(0, getResources().getIdentifier("status_bar_height","dimen","android")==0?24:getResources().getDimensionPixelSize(getResources().getIdentifier("status_bar_height","dimen","android")),0,80);
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(20),dp(12),dp(20),dp(24)); root.setBackgroundColor(0xfff5f5f1); root.setFocusableInTouchMode(true); scroll.addView(root); setContentView(scroll); root.requestFocus(); getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        label(root,"COLAB / STUDIO",26); label(root,"公式 API 接続テスト · 0.1.1",14);
+        label(root,"COLAB / STUDIO",26); label(root,"公式 API 接続テスト · 0.1.2",14);
         status=label(root,"未認証",17);
         runtime=getPreferences(0).getString("runtime","");
         if(!runtime.isEmpty()) status.setText("前回のランタイム: "+runtime);
@@ -50,7 +51,7 @@ public class MainActivity extends Activity {
         LinearLayout advanced=new LinearLayout(this); advanced.setOrientation(LinearLayout.VERTICAL); advanced.setVisibility(View.GONE);
         button(root,"接続の詳細設定・診断",v->advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
         root.addView(advanced);
-        project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",""));
+        project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",DEFAULT_PROJECT));
         manual=field(advanced,"テスト用 OAuth アクセストークン（任意）","");
         manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return; token=manual.getText().toString().trim(); manual.setText(""); loadSpecs();});
@@ -128,7 +129,7 @@ public class MainActivity extends Activity {
         if(token.isEmpty()){authError("アクセストークンが返りませんでした");return;}
         state("Google認可成功 · Colab API接続中…");note("Google認可成功。Colab APIへ接続します。");update();loadSpecs();
     }
-    private void saveProject(){quota=project.getText().toString().trim();getPreferences(0).edit().putString("project",quota).apply();}
+    private void saveProject(){quota=project.getText().toString().trim();if(quota.isEmpty())quota=DEFAULT_PROJECT;getPreferences(0).edit().putString("project",quota).apply();}
     private void remember(String r){runtime=r;getPreferences(0).edit().putString("runtime",r).commit();}
     private JSONObject obj(Object... kv)throws JSONException{JSONObject o=new JSONObject();for(int i=0;i<kv.length;i+=2)o.put((String)kv[i],kv[i+1]);return o;}
     private JSONObject request(Request.Builder b,String method,JSONObject body)throws Exception{
