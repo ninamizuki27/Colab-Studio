@@ -160,10 +160,11 @@ public class MainActivity extends Activity {
         }catch(Exception e){ui(()->libraryHint.setText("検索失敗: "+e.getClass().getSimpleName()));}});}
     private void buildRuntime(){
         LinearLayout p=page("runtime");title(p,"GPU",25);LinearLayout rc=card(p,0xffffffff);runtimeInfo=label(rc,"GPU 未接続",15);
-        connect=button(rc,"Googleでログイン",v->authorize());primary(connect);refresh=button(rc,"GPU候補を更新",v->loadSpecs());caption(rc,"GPUを選択");gpu=new Spinner(this);rc.addView(gpu,new LinearLayout.LayoutParams(-1,dp(52)));
+        connect=button(rc,"Googleでログイン",v->authorize());primary(connect);gpu=new Spinner(this);rc.addView(gpu,new LinearLayout.LayoutParams(-1,dp(52)));gpu.setVisibility(View.GONE);
         create=button(rc,"ランタイムを起動",v->createRuntime());primary(create);release=button(rc,"ランタイムを解放",v->confirmRelease());
-        test=button(rc,"GPU接続テスト",v->execute("import torch\nprint(torch.__version__)\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"));caption(rc,"使用後は解放してください。");
+        caption(rc,"使用後は解放してください。");
         LinearLayout advanced=column();advanced.setVisibility(View.GONE);button(p,"接続の詳細設定・診断",v->advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));p.addView(advanced);
+        refresh=button(advanced,"GPU候補を更新",v->loadSpecs());test=button(advanced,"GPU接続テスト",v->execute("import torch\nprint(torch.__version__)\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"));
         project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",DEFAULT_PROJECT));manual=field(advanced,"テスト用 OAuth アクセストークン","");manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return;token=manual.getText().toString().trim();manual.setText("");loadSpecs();});TextView cert=caption(advanced,"パッケージ: "+getPackageName()+"\nSHA-1: "+certificateSha1());cert.setTextIsSelectable(true);
         LinearLayout logs=card(p,BG);log=caption(logs,"");log.setTextIsSelectable(true);logs.setVisibility(View.GONE);button(p,"実行ログ",v->logs.setVisibility(logs.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
@@ -275,13 +276,13 @@ public class MainActivity extends Activity {
             ui(()->{specs.clear();specs.addAll(found);gpu.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));int selected=names.indexOf("T4 / SHAPE_STANDARD");if(selected>=0)gpu.setSelection(selected);update();});
             state(found.isEmpty()?"利用可能なGPUなし":"ログイン済み");
             if(!runtime.isEmpty()){try{api("GET","/v1beta/"+runtime,null);state("GPU接続済み");}catch(IOException e){note("前回のランタイム: "+e.getMessage());if(e.getMessage().startsWith("HTTP 404")){remember("");uncertain=false;kernel="";kernelRuntime="";activeGpu="";runtimeStart=0;}else{uncertain=true;throw e;}}}
-        },()->{if(queuedCode!=null){String code=queuedCode;queuedCode=null;launchGeneration(code);}});
+        },()->{if(queuedCode!=null){String code=queuedCode;queuedCode=null;if(specs.isEmpty()&&runtime.isEmpty()){chatPending=false;toast("利用可能なGPUがありません");return;}launchGeneration(code);}});
     }
     private void createRuntime(){chooseGpu(null);}
     private void launchGeneration(String code){
         if(busy||executing||gpuDialog)return;
         if(uncertain){chatPending=false;toast("GPUを解放してから再試行してください");showPage("runtime");return;}
-        if(token.isEmpty()||specs.isEmpty()){
+        if(token.isEmpty()||(runtime.isEmpty()&&specs.isEmpty())){
             queuedCode=code;
             if(token.isEmpty())authorize();else loadSpecs();
             return;
