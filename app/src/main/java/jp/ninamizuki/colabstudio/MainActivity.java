@@ -132,7 +132,7 @@ public class MainActivity extends Activity {
     private StudioTags studioTags;
     private final ExecutorService tagWorker=Executors.newSingleThreadExecutor();
     private boolean tagLoading=false,tagAttempted=false;
-    private String tagStatus="簡易辞書";
+    private String tagStatus="簡易辞書";private TextView studioDictionaryStatus;
     private Runnable tagRefresh,tagDebounce;
     private int tagSearchVersion=0,inlineTagVersion=0;
     private com.google.mlkit.nl.translate.Translator jaTranslator;
@@ -197,7 +197,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 45\n");
+        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 46\n");
         renewalDay=Math.max(1,Math.min(31,getPreferences(0).getInt("renewalDay",4)));
         gpuPolicy=Math.max(0,Math.min(2,getPreferences(0).getInt("gpuPolicy",1)));releasePolicy=getPreferences(0).getInt("releasePolicy",5);
         runtime=getPreferences(0).getString("runtime","");useSessionApi=getPreferences(0).getBoolean("useSessionApi",false);sessionGpu=getPreferences(0).getString("sessionGpu","");sessionShape=getPreferences(0).getString("sessionShape","");
@@ -262,7 +262,7 @@ public class MainActivity extends Activity {
         LinearLayout actions=row();actions.setClipChildren(false);actions.setClipToPadding(false);p.addView(actions,new LinearLayout.LayoutParams(-1,-2));tile(actions,"文章","",GREEN,0,()->openMode(false));tile(actions,"画像","",PURPLE,1,()->openMode(true));tile(actions,"動画","",VIDEO_ORANGE,2,()->openVideo());
         Button models=button(p,"モデルを探す　›",v->showPage("library"));models.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         LinearLayout gpuCard=card(p,BG);LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);gpuCard.addView(head);TextView heading=title(head,"GPU",17);heading.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));homeGpu=label(head,"未接続",14);
-        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 45");
+        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 46");
     }
     private void openColab(){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://colab.research.google.com/")));}catch(Exception e){toast("ブラウザを開けませんでした");}}
     private void resetBalance(){budgetAccount="";budgetDate="";budgetOpening=Double.NaN;budgetTarget=Double.NaN;budgetEstimate=0;budgetSampleAt=0;budgetSampleRate=0;cuBalance=Double.NaN;cuRate=Double.NaN;sessionCount=-1;balanceAt=0;balanceError="";balanceLoading=false;renderBalance();}
@@ -357,7 +357,7 @@ public class MainActivity extends Activity {
         LinearLayout promptHeader=row();pc.addView(promptHeader,0);promptHeader.setGravity(Gravity.CENTER_VERTICAL);imagePromptToggle=button(promptHeader,"描きたい内容　⌄",v->toggleImagePrompt());imagePromptToggle.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));tagModeButton=button(promptHeader,"タグ入力",v->{if(workspaceLocked())return;tagMode=!tagMode;renderTags();});tagModeButton.setTextSize(12);tagModeButton.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));imagePromptSummary=caption(pc,"");imagePromptSummary.setVisibility(View.GONE);
         imagePromptPanel=column();imageGroup.addView(imagePromptPanel);tagChips=column();imagePromptPanel.addView(tagChips);imageTokenEstimate=caption(imagePromptPanel,"");
         tagSuggestions=row();HorizontalScrollView tagScroll=new HorizontalScrollView(this);tagSuggestionScroll=tagScroll;tagScroll.setHorizontalScrollBarEnabled(false);tagScroll.addView(tagSuggestions);imagePromptPanel.addView(tagScroll);
-        prompt.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){if(imageMode&&!tagEditing){renderTags();updatePromptSummary();}}public void afterTextChanged(android.text.Editable e){}});
+        prompt.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){if(imageMode&&!tagEditing){updatePromptSummary();}}public void afterTextChanged(android.text.Editable e){if(imageMode&&!tagEditing)prompt.post(()->{if(imageMode&&!tagEditing)renderTags();});}});
         LinearLayout presets=row();imagePromptPanel.addView(presets);Button parts=button(presets,"よく使うタグ",v->showPromptParts());parts.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));Button keep=button(presets,"タグを保存",v->savePromptPart());keep.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         qualityButton=button(imagePromptPanel,"品質タグ：オフ",v->{if(workspaceLocked())return;qualityTags=!qualityTags;renderTags();});button(imagePromptPanel,"タグを探す・分類から追加",v->browseTags());caption(imagePromptPanel,"描きたくない要素");negative=field(imagePromptPanel,"例：blurry, bad anatomy","");negative.setMaxLines(4);
         imageTools=column();imageGroup.addView(imageTools);
@@ -407,7 +407,7 @@ public class MainActivity extends Activity {
         detach(tagSuggestionScroll);textArea.addView(tagSuggestionScroll,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout promptTools=row();promptTools.setGravity(Gravity.CENTER_VERTICAL);textArea.addView(promptTools);compactPrompt=button(promptTools,"＋ タグ",v->browseTags(prompt));compactButton(compactPrompt,36);compactPrompt.setTextColor(PURPLE);compactPrompt.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),1));
         TextView saved=studioLink(promptTools,"呼び出す",()->showPromptPresets(false));saved.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),1));TextView tagEdit=studioLink(promptTools,"タグ編集",()->showStudioTagEdit());tagEdit.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),1));TextView saveTags=studioLink(promptTools,"保存",()->savePromptPreset(false));saveTags.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),.75f));
-        LinearLayout translations=row();textArea.addView(translations);TextView translate=studioLink(translations,"日本語 → 英語",()->translateField(prompt));translate.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),1));TextView toggle=studioLink(translations,"タグ／文章",()->{tagMode=!tagMode;renderTags();toast(tagMode?"タグ補完オン":"文章入力モード");});toggle.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),1));
+        LinearLayout translations=row();textArea.addView(translations);TextView translate=studioLink(translations,"日本語 → 英語",()->translateField(prompt));translate.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),1));TextView toggle=studioLink(translations,"タグ／文章",()->{tagMode=!tagMode;renderTags();toast(tagMode?"タグ補完オン":"文章入力モード");});toggle.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),1));studioDictionaryStatus=studioText(textArea,tagStatus,11,STUDIO_MUTED,false);studioDictionaryStatus.setPadding(dp(4),dp(3),dp(4),dp(4));studioDictionaryStatus.setOnClickListener(v->browseTags());
         studioGap(textArea,6);LinearLayout quality=studioLabeledRow(textArea,"品質タグを自動追加");studioQualitySwitch=new Switch(this);quality.addView(studioQualitySwitch,new LinearLayout.LayoutParams(-2,-2));studioMutable.add(studioQualitySwitch);studioQualitySwitch.setOnCheckedChangeListener((v,on)->{if(!syncingStudio){qualityTags=on;renderTags();refreshCompactImage();}});
         studioLine(textArea);studioText(textArea,"ネガティブプロンプト",14,INK,true);studioGap(textArea,7);detach(negative);negative.setMinLines(2);negative.setMaxLines(4);negative.setBackground(round(Color.WHITE,12,0));textArea.addView(negative,new LinearLayout.LayoutParams(-1,-2));studioMutable.add(negative);
         LinearLayout negTools=row();textArea.addView(negTools);for(String name:new String[]{"＋ タグ","呼び出す","保存","英訳"}){TextView link=studioLink(negTools,name,()->{switch(name){case "＋ タグ":browseTags(negative);break;case "呼び出す":showPromptPresets(true);break;case "保存":savePromptPreset(true);break;case "英訳":translateField(negative);break;}});link.setLayoutParams(new LinearLayout.LayoutParams(0,dp(36),1));}
@@ -606,13 +606,13 @@ public class MainActivity extends Activity {
         }).show();
     }
     private void ensureTags(boolean force){
-        if(studioTags==null||tagLoading||!force&&tagAttempted)return;tagAttempted=true;tagLoading=true;tagStatus="辞書を準備中…";
+        if(studioTags==null||tagLoading||!force&&tagAttempted)return;tagAttempted=true;tagLoading=true;tagStatus="辞書を準備中…";if(studioDictionaryStatus!=null)studioDictionaryStatus.setText(tagStatus);
         if(tagRefresh!=null)tagRefresh.run();
-        tagWorker.execute(()->{String state;try{studioTags.load(getFilesDir(),http,force);state=String.format(Locale.JAPAN,"%,d件のタグ",studioTags.size());}catch(Exception e){state="辞書取得失敗 · 再試行できます";}String finalState=state;ui(()->{if(isDestroyed())return;tagLoading=false;tagStatus=finalState;if(tagRefresh!=null)tagRefresh.run();if(imageMode)renderTags();});});
+        tagWorker.execute(()->{String state;try{studioTags.load(getFilesDir(),http,force);state=String.format(Locale.JAPAN,"%,d件のタグ",studioTags.size());}catch(Exception e){state="辞書取得失敗 · 再試行できます";}String finalState=state;ui(()->{if(isDestroyed())return;tagLoading=false;tagStatus=finalState;if(studioDictionaryStatus!=null)studioDictionaryStatus.setText(tagStatus);if(tagRefresh!=null)tagRefresh.run();if(imageMode)renderTags();});});
     }
     private String currentTagQuery(EditText target){String s=target.getText().toString();int cursor=target.getSelectionStart();if(cursor<0)cursor=s.length();int start=s.lastIndexOf(',',Math.max(-1,cursor-1))+1;return s.substring(start,cursor).trim();}
     private void insertStudioTag(EditText target,String tag,boolean replace){
-        if(workspaceLocked())return;String old=target.getText().toString();int cursor=target.getSelectionStart();if(cursor<0)cursor=old.length();int start=replace?old.lastIndexOf(',',cursor-1)+1:cursor;int end=replace?old.indexOf(',',cursor):cursor;if(end<0)end=old.length();
+        if(workspaceLocked())return;String old=target.getText().toString();int cursor=target.getSelectionStart();if(cursor<0)cursor=old.length();if(!replace)cursor=old.length();int start=replace?old.lastIndexOf(',',cursor-1)+1:cursor;int end=replace?old.indexOf(',',cursor):cursor;if(end<0)end=old.length();
         if(replace&&end<old.length())end++;
         String prefix=old.substring(0,start).trim(),suffix=old.substring(end).trim();if(!prefix.isEmpty()&&!prefix.endsWith(","))prefix+=",";
         String front=(prefix.isEmpty()?"":prefix+" ")+tag+", ";String value=front+suffix;
@@ -633,14 +633,14 @@ public class MainActivity extends Activity {
     private void browseTags(EditText target){
         if(workspaceLocked())return;
         LinearLayout body=column();body.setPadding(dp(16),dp(4),dp(16),dp(8));
-        EditText q=field(body,"日本語・英語・別名で検索","");q.setSingleLine(true);q.setBackground(round(0xfff3f0f7,12,0));
+        EditText q=field(body,"日本語・英語・別名で検索","");q.setSingleLine(true);q.setBackground(round(0xfff3f0f7,12,0));LinearLayout translateBar=row();body.addView(translateBar);TextView translateQuery=studioText(translateBar,"日 → 英で検索",12,PURPLE,true);translateQuery.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);translateQuery.setPadding(0,dp(4),dp(8),dp(4));translateQuery.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(32)));
         LinearLayout info=row();body.addView(info);TextView state=studioText(info,tagStatus,11,STUDIO_MUTED,false);state.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));TextView reload=studioLink(info,"辞書更新",()->ensureTags(true));reload.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(34)));
         HorizontalScrollView categoriesScroll=new HorizontalScrollView(this);categoriesScroll.setHorizontalScrollBarEnabled(false);LinearLayout categories=row();categoriesScroll.addView(categories);body.addView(categoriesScroll);
         int[] codes={-1,0,4,3,1,5};String[] names={"すべて","一般","キャラクター","作品","作者","その他"};int[] category={-1};ArrayList<Button> chips=new ArrayList<>();
         LinearLayout list=column();ScrollView scroll=new ScrollView(this);scroll.addView(list);body.addView(scroll,new LinearLayout.LayoutParams(-1,dp(300)));
         AlertDialog dialog=new StudioDialogBuilder(this).setTitle(target==negative?"ネガティブタグを追加":"タグを検索").setView(body).setPositiveButton("完了",null).create();
         Runnable[] pending={null};boolean[] open={true};Runnable refresh=()->{
-            state.setText(tagStatus);reload.setEnabled(!tagLoading);if(pending[0]!=null)clock.removeCallbacks(pending[0]);String query=q.getText().toString().trim();int selected=category[0],version=++tagSearchVersion;
+            state.setText(tagStatus);reload.setEnabled(!tagLoading);translateQuery.setVisibility(StudioTags.japanese(q.getText().toString())?View.VISIBLE:View.GONE);if(pending[0]!=null)clock.removeCallbacks(pending[0]);String query=q.getText().toString().trim();int selected=category[0],version=++tagSearchVersion;
             pending[0]=()->tagWorker.execute(()->{List<StudioTags.Tag> hits=studioTags.search(query,selected,60);ui(()->{
                 if(!open[0]||isDestroyed()||version!=tagSearchVersion)return;list.removeAllViews();
                 if(hits.isEmpty()){studioText(list,tagLoading?"辞書を読み込み中…":"該当するタグがありません",13,STUDIO_MUTED,false);}
@@ -650,14 +650,14 @@ public class MainActivity extends Activity {
                     if(t.posts>0)studioText(texts,String.format(Locale.JAPAN,"%,d 件",t.posts),10,STUDIO_MUTED,false);
                     TextView plus=studioText(item,"＋",20,PURPLE,true);plus.setGravity(Gravity.CENTER);plus.setLayoutParams(new LinearLayout.LayoutParams(dp(36),dp(36)));item.setBackground(round(0xfff6f4f8,9,0));item.setOnClickListener(v->{insertStudioTag(target,t.name,false);toast(t.name+" を追加");});plus.setOnClickListener(v->item.performClick());studioGap(list,4);
                 }
-                if(!query.isEmpty()&&StudioTags.japanese(query)){Button translate=button(list,"日本語を英訳して検索",v->translateJapanese(query,result->{if(open[0]&&query.equals(q.getText().toString().trim()))q.setText(result);}));compactButton(translate,40);}
+                
                 if(!query.isEmpty()&&!StudioTags.japanese(query)){TextView custom=studioText(list,"＋ 入力した語句を追加",13,PURPLE,true);custom.setPadding(dp(8),dp(12),dp(8),dp(12));custom.setOnClickListener(v->insertStudioTag(target,query,false));}
             });});clock.postDelayed(pending[0],100);
         };
         for(int i=0;i<codes.length;i++){int value=codes[i];Button chip=button(categories,names[i],v->{category[0]=value;for(Button x:chips)styleStudioChip(x,((Integer)x.getTag())==value);refresh.run();});compactButton(chip,34);chip.setTag(value);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(34));lp.rightMargin=dp(5);chip.setLayoutParams(lp);chips.add(chip);styleStudioChip(chip,value==-1);}
         q.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){refresh.run();}public void afterTextChanged(android.text.Editable e){}});
         TextView credit=studioText(body,"辞書: Danbooru / PYU224 tagdb-updater",10,STUDIO_MUTED,false);credit.setOnClickListener(v->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(StudioTags.SOURCE))));
-        tagRefresh=refresh;dialog.setOnDismissListener(d->{open[0]=false;if(tagRefresh==refresh)tagRefresh=null;if(pending[0]!=null)clock.removeCallbacks(pending[0]);tagSearchVersion++;});dialog.show();ensureTags(false);refresh.run();
+        translateQuery.setOnClickListener(v->{String original=q.getText().toString().trim();translateJapanese(original,result->{if(open[0]&&original.equals(q.getText().toString().trim()))q.setText(result);});});tagRefresh=refresh;dialog.setOnDismissListener(d->{open[0]=false;if(tagRefresh==refresh)tagRefresh=null;if(pending[0]!=null)clock.removeCallbacks(pending[0]);tagSearchVersion++;});dialog.show();ensureTags(false);refresh.run();
     }
     private void translateJapanese(String original,java.util.function.Consumer<String> done){
         if(translating){toast("翻訳を処理中です");return;}
@@ -669,7 +669,7 @@ public class MainActivity extends Activity {
     private void translateField(EditText target){
         String original=target.getText().toString();if(!StudioTags.japanese(original)){toast("日本語の入力がありません");return;}
         translateJapanese(original,result->{if(workspaceLocked()||!original.equals(target.getText().toString())){toast("入力が変わったため、翻訳を適用しませんでした");return;}
-            LinearLayout body=column();body.setPadding(dp(18),dp(4),dp(18),dp(8));studioText(body,"翻訳結果（機械翻訳）",12,STUDIO_MUTED,true);EditText translated=field(body,"英語",result);translated.setMinLines(3);studioText(body,"Google翻訳による機械翻訳 · タグや固有名詞は確認してください",11,STUDIO_MUTED,false);
+            LinearLayout body=column();body.setPadding(dp(18),dp(4),dp(18),dp(8));studioText(body,"翻訳結果（機械翻訳）",12,STUDIO_MUTED,true);EditText translated=field(body,"英語",result);translated.setMinLines(3);studioText(body,"端末内の機械翻訳（ML Kit） · タグや固有名詞は確認してください",11,STUDIO_MUTED,false);
             new StudioDialogBuilder(this).setTitle("日本語 → 英語").setView(body).setNegativeButton("取消",null).setPositiveButton("適用",(d,i)->{if(workspaceLocked()||!original.equals(target.getText().toString()))return;target.setText(translated.getText());renderTags();rememberDraft();}).show();
         });
     }
@@ -1434,7 +1434,7 @@ public class MainActivity extends Activity {
         button(advanced,"生成通知を許可",v->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},240);else toast("通知は許可済みです");});refresh=button(advanced,"GPU候補を更新",v->loadSpecs());test=button(advanced,"GPU接続テスト",v->execute("import torch\nprint(torch.__version__)\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"));
         project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",DEFAULT_PROJECT));manual=field(advanced,"テスト用 OAuth アクセストークン","");manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return;token=manual.getText().toString().trim();manual.setText("");resetBalance();loadBalance(false);loadSpecs();});TextView cert=caption(advanced,"パッケージ: "+getPackageName()+"\nSHA-1: "+certificateSha1());cert.setTextIsSelectable(true);
-        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 45");
+        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 46");
     }
     private void refreshRuntimeInfo(){if(homePlan==null||runtimeInfo==null)return;if(gpuPolicyButton!=null){gpuPolicyButton.setText("自動選択："+gpuPolicyNames[gpuPolicy]+"　⌄");releasePolicyButton.setText("解放："+releasePolicyName()+"　⌄");enabled(gpuPolicyButton,!busy&&!executing&&!gpuDialog);enabled(releasePolicyButton,!busy&&!executing&&!gpuDialog);}if(connectionMode!=null){connectionMode.setText("接続方式："+(useSessionApi?"Colabセッション":"公開API")+"　⌄");connectionMode.setVisibility(runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(connectionMode,!busy&&!executing&&!authPending&&runtime.isEmpty());}homePlan.setText(token.isEmpty()?"未認証":plan);String elapsed=runtimeStart>0?String.format(Locale.US," · %02d:%02d",Math.max(0,System.currentTimeMillis()-runtimeStart)/60000,(Math.max(0,System.currentTimeMillis()-runtimeStart)/1000)%60):"";String s=runtime.isEmpty()?"未接続":(activeGpu.isEmpty()?"接続状態を確認":activeGpu.replace(" / SHAPE_STANDARD","").replace(" / SHAPE_HIGHMEM"," High RAM"))+elapsed;if(busy&&!runtime.isEmpty()&&runtimeStart==0)s="起動確認中";else if(uncertain&&!runtime.isEmpty())s="状態未確認";homeGpu.setText(s);if(compactGpu!=null){String label=runtime.isEmpty()?"GPU":uncertain?"確認":activeGpu.isEmpty()?"接続中":activeGpu.split(" /")[0];if(!label.contentEquals(compactGpu.getText()))compactGpu.setText(label);}String idleInfo="";if(!runtime.isEmpty()&&!executing&&!busy&&!uncertain&&idleSince>0&&releasePolicy>=0){long left=Math.max(0,idleDelay()- (SystemClock.elapsedRealtime()-idleSince));idleInfo=String.format(Locale.US,"\n自動解放まで %d:%02d",left/60000,left/1000%60);}runtimeInfo.setText(s+idleInfo);homeConnect.setText(token.isEmpty()?"Googleでログイン":runtime.isEmpty()?"GPUを選ぶ":"GPU管理");quickGpu.setText(runtime.isEmpty()?"GPU":busy?"処理中":token.isEmpty()?"GPU確認":"GPU解放");}
     private void chooseGpuPolicy(){new StudioDialogBuilder(this).setTitle("GPU自動選択").setSingleChoiceItems(gpuPolicyNames,gpuPolicy,(d,i)->{gpuPolicy=i;getPreferences(0).edit().putInt("gpuPolicy",i).apply();refreshRuntimeInfo();d.dismiss();}).setNegativeButton("取消",null).show();}
