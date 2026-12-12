@@ -37,10 +37,15 @@ jobs:
       - name: Build
         run: gradle :app:assembleDebug --stacktrace
       - name: Signing fingerprint
-        run: keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey > signing-fingerprint.txt
+        continue-on-error: true
+        shell: bash
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee signing-fingerprint.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Colab-Studio-debug
+          if-no-files-found: error
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             signing-fingerprint.txt
