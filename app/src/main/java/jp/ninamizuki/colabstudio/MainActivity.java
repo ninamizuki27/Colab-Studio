@@ -52,7 +52,12 @@ public class MainActivity extends Activity {
     private boolean recoveryNotice=false;
     private LinearLayout bottomNav;
     private View bottomRule;
-    private TextView balanceValue,balanceDetails,balanceUpdated;
+    private TextView balanceValue,balanceDetails,balanceUpdated,dailyValue,dailyDetail;
+    private Button renewalButton;
+    private int renewalDay=4;
+    private String budgetAccount="",budgetDate="";
+    private double budgetOpening=Double.NaN,budgetTarget=Double.NaN;
+    private int budgetRenewalDay=0;
     private Button balanceRefresh,balanceWeb;
     private final ExecutorService balanceWorker=Executors.newSingleThreadExecutor();
     private final OkHttpClient balanceHttp=http.newBuilder().callTimeout(15,TimeUnit.SECONDS).build();
@@ -74,7 +79,7 @@ public class MainActivity extends Activity {
     private String chatModel="",chatSystem="",pendingPrompt="";
     private volatile boolean chatPending=false;
     private final Handler clock=new Handler(Looper.getMainLooper());
-    private final Runnable timer=new Runnable(){public void run(){refreshRuntimeInfo();if(foreground&&!token.isEmpty()&&!balanceError.equals("HTTP 401")&&!balanceError.equals("HTTP 403")&&SystemClock.elapsedRealtime()-balanceAttempt>=60000)loadBalance(false);clock.postDelayed(this,1000);}};
+    private final Runnable timer=new Runnable(){public void run(){refreshRuntimeInfo();if(dailyValue!=null&&budgetDate.length()>0&&!java.time.LocalDate.now().toString().equals(budgetDate))renderDailyBudget();if(foreground&&!token.isEmpty()&&!balanceError.equals("HTTP 401")&&!balanceError.equals("HTTP 403")&&SystemClock.elapsedRealtime()-balanceAttempt>=60000)loadBalance(false);clock.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
@@ -82,6 +87,7 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));
+        renewalDay=Math.max(1,Math.min(31,getPreferences(0).getInt("renewalDay",4)));
         runtime=getPreferences(0).getString("runtime","");
         runtimeStart=getPreferences(0).getLong("runtimeStart",0);
         activeGpu=getPreferences(0).getString("activeGpu","");
@@ -135,6 +141,9 @@ public class MainActivity extends Activity {
         LinearLayout balance=card(p,0xfff4f7ff);LinearLayout bh=row();bh.setGravity(Gravity.CENTER_VERTICAL);balance.addView(bh);TextView bl=title(bh,"CU残高",16);bl.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));homePlan=caption(bh,"未認証");
         balanceValue=title(balance,"— CU",36);balanceValue.setTextColor(GREEN);
         balanceDetails=caption(balance,"消費速度・セッション数");balanceUpdated=caption(balance,"Googleでログインすると取得を試みます");
+        View rule=new View(this);rule.setBackgroundColor(0xffdce5fb);LinearLayout.LayoutParams ruleLp=new LinearLayout.LayoutParams(-1,dp(1));ruleLp.topMargin=dp(10);ruleLp.bottomMargin=dp(9);balance.addView(rule,ruleLp);
+        LinearLayout dailyHead=row();dailyHead.setGravity(Gravity.CENTER_VERTICAL);balance.addView(dailyHead);TextView dailyLabel=title(dailyHead,"今日のCU目安",15);dailyLabel.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));renewalButton=button(dailyHead,"毎月4日",v->chooseRenewalDay());renewalButton.setTextSize(12);renewalButton.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+        dailyValue=title(balance,"— CU",26);dailyValue.setTextColor(GREEN);dailyDetail=caption(balance,"残高取得後に計算します");
         LinearLayout ba=row();balance.addView(ba);balanceRefresh=button(ba,"更新",v->{if(token.isEmpty()||balanceError.equals("HTTP 401")||balanceError.equals("HTTP 403"))authorize();else loadBalance(true);});primary(balanceRefresh);LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,-2,1);bp.rightMargin=dp(8);balanceRefresh.setLayoutParams(bp);
         balanceWeb=button(ba,"公式Colab",v->openColab());balanceWeb.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout actions=row();p.addView(actions);tile(actions,"文章生成","",GREEN,false,()->openMode(false));tile(actions,"画像生成","",PURPLE,true,()->openMode(true));
@@ -143,18 +152,69 @@ public class MainActivity extends Activity {
         homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));
     }
     private void openColab(){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://colab.research.google.com/")));}catch(Exception e){toast("ブラウザを開けませんでした");}}
-    private void resetBalance(){cuBalance=Double.NaN;cuRate=Double.NaN;sessionCount=-1;balanceAt=0;balanceError="";balanceLoading=false;renderBalance();}
+    private void resetBalance(){budgetAccount="";budgetDate="";budgetOpening=Double.NaN;budgetTarget=Double.NaN;cuBalance=Double.NaN;cuRate=Double.NaN;sessionCount=-1;balanceAt=0;balanceError="";balanceLoading=false;renderBalance();}
     private void renderBalance(){
         if(balanceValue==null)return;
         balanceValue.setText(Double.isFinite(cuBalance)?String.format(Locale.US,"%,.2f CU",cuBalance):"— CU");
         balanceDetails.setText(Double.isFinite(cuRate)&&sessionCount>=0?String.format(Locale.US,"%.2f CU/時  ·  セッション %d件",cuRate,sessionCount):"消費速度・セッション数：未取得");
         String last=balanceAt>0?"取得 "+new java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date(balanceAt)):"";
         balanceUpdated.setText(balanceLoading?"更新中…":!balanceError.isEmpty()?(last.isEmpty()?"取得できません":last+" · 更新失敗")+"（公式Colabで確認）":!last.isEmpty()?last:token.isEmpty()?"Googleでログインしてください":"残高を更新してください");
-        boolean needsAuth=token.isEmpty()||balanceError.equals("HTTP 401")||balanceError.equals("HTTP 403");balanceRefresh.setText(balanceLoading?"更新中…":needsAuth?(token.isEmpty()?"ログイン":"再認証"):"更新");enabled(balanceRefresh,!balanceLoading&&!authPending&&(!needsAuth||(!busy&&!executing)));
+        boolean needsAuth=token.isEmpty()||balanceError.equals("HTTP 401")||balanceError.equals("HTTP 403");balanceRefresh.setText(balanceLoading?"更新中…":needsAuth?(token.isEmpty()?"ログイン":"再認証"):"更新");enabled(balanceRefresh,!balanceLoading&&!authPending&&(!needsAuth||(!busy&&!executing)));renderDailyBudget();
+    }
+    private java.time.LocalDate nextRenewal(java.time.LocalDate today){
+        java.time.YearMonth m=java.time.YearMonth.from(today);
+        java.time.LocalDate next=m.atDay(Math.min(renewalDay,m.lengthOfMonth()));
+        if(!next.isAfter(today)){m=m.plusMonths(1);next=m.atDay(Math.min(renewalDay,m.lengthOfMonth()));}
+        return next;
+    }
+    private long budgetDays(java.time.LocalDate today){return Math.max(1,java.time.temporal.ChronoUnit.DAYS.between(today,nextRenewal(today)));}
+    private void chooseRenewalDay(){
+        NumberPicker picker=new NumberPicker(this);picker.setMinValue(1);picker.setMaxValue(31);picker.setValue(renewalDay);picker.setWrapSelectorWheel(false);
+        LinearLayout content=column();content.setPadding(dp(20),dp(8),dp(20),dp(8));caption(content,"次回のCU付与日を予算計算の目安にします。実際の付与日はGoogle側で確認してください。");content.addView(picker);
+        new AlertDialog.Builder(this).setTitle("毎月のCU補充日（目安）").setView(content).setNegativeButton("取消",null).setPositiveButton("保存",(d,w)->{renewalDay=picker.getValue();getPreferences(0).edit().putInt("renewalDay",renewalDay).apply();if(Double.isFinite(budgetOpening)){budgetTarget=Math.max(0,budgetOpening)/budgetDays(java.time.LocalDate.now());budgetRenewalDay=renewalDay;storeBudget();}renderDailyBudget();}).show();
+    }
+    private String identifyBudgetAccount(String access){
+        try{
+            Request req=new Request.Builder().url("https://www.googleapis.com/oauth2/v2/userinfo").header("Authorization","Bearer "+access).header("Accept","application/json").build();
+            try(Response res=balanceHttp.newBuilder().callTimeout(5,TimeUnit.SECONDS).build().newCall(req).execute()){
+                if(!res.isSuccessful()||res.body()==null)return "";
+                JSONObject v=new JSONObject(res.body().string());String id=v.optString("id",v.optString("email",""));if(id.isEmpty())return "";
+                byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                return android.util.Base64.encodeToString(digest,android.util.Base64.NO_WRAP|android.util.Base64.URL_SAFE);
+            }
+        }catch(Exception ignored){return "";}
+    }
+    private String budgetKey(){return "dailyBudget.v1."+budgetAccount;}
+    private void storeBudget(){
+        if(budgetAccount.isEmpty()||!Double.isFinite(budgetOpening)||!Double.isFinite(budgetTarget))return;
+        try{getPreferences(0).edit().putString(budgetKey(),obj("date",budgetDate,"opening",budgetOpening,"target",budgetTarget,"renewalDay",budgetRenewalDay).toString()).apply();}catch(Exception ignored){}
+    }
+    private void updateDailyBudget(double amount){
+        java.time.LocalDate today=java.time.LocalDate.now();String date=today.toString();
+        if(!date.equals(budgetDate)){
+            budgetDate=date;budgetOpening=amount;budgetTarget=Math.max(0,amount)/budgetDays(today);budgetRenewalDay=renewalDay;
+            if(!budgetAccount.isEmpty())try{
+                JSONObject saved=new JSONObject(getPreferences(0).getString(budgetKey(),""));
+                if(date.equals(saved.optString("date"))){double opening=saved.getDouble("opening"),target=saved.getDouble("target");if(Double.isFinite(opening)&&Double.isFinite(target)&&opening>=0&&target>=0){budgetOpening=opening;budgetTarget=saved.optInt("renewalDay")==renewalDay?target:opening/budgetDays(today);}}
+            }catch(Exception ignored){}
+            storeBudget();
+        }
+    }
+    private void renderDailyBudget(){
+        if(dailyValue==null)return;
+        renewalButton.setText("毎月"+renewalDay+"日");
+        java.time.LocalDate today=java.time.LocalDate.now();
+        if(!Double.isFinite(cuBalance)||!Double.isFinite(budgetTarget)||!today.toString().equals(budgetDate)){
+            dailyValue.setText("— CU");dailyDetail.setText("残高取得後に計算します");return;
+        }
+        double spent=Math.max(0,budgetOpening-cuBalance),remaining=Math.max(0,budgetTarget-spent);
+        dailyValue.setText(String.format(Locale.US,"%.2f / %.2f CU",remaining,budgetTarget));
+        java.time.LocalDate next=nextRenewal(today);
+        dailyDetail.setText(String.format(Locale.US,"残り / 今日の目安 · %d/%dまで%d日\n初回取得からの残高減少で計算（制限なし）",next.getMonthValue(),next.getDayOfMonth(),budgetDays(today))+(balanceError.isEmpty()?"":" · 更新失敗"));
     }
     private void loadBalance(boolean manualRefresh){
         if(balanceLoading||token.isEmpty()||isDestroyed()||(!manualRefresh&&(balanceError.equals("HTTP 401")||balanceError.equals("HTTP 403"))))return;
-        balanceAttempt=SystemClock.elapsedRealtime();balanceLoading=true;renderBalance();String requestToken=token;
+        balanceAttempt=SystemClock.elapsedRealtime();balanceLoading=true;renderBalance();String requestToken=token;String knownAccount=budgetAccount;
         balanceWorker.execute(()->{
             try{
                 Request req=new Request.Builder().url("https://colab.research.google.com/tun/m/ccu-info?authuser=0").header("Authorization","Bearer "+requestToken).header("Accept","application/json").header("X-Colab-Client-Agent","colab-cli").build();
@@ -165,7 +225,8 @@ public class MainActivity extends Activity {
                 }
                 double amount=obj.getDouble("currentBalance"),rate=obj.getDouble("consumptionRateHourly");int count=obj.getInt("assignmentsCount");
                 if(!Double.isFinite(amount)||!Double.isFinite(rate)||rate<0||count<0)throw new IOException("Invalid balance response");
-                ui(()->{if(isDestroyed()||!requestToken.equals(token))return;cuBalance=amount;cuRate=rate;sessionCount=count;balanceAt=System.currentTimeMillis();balanceError="";balanceLoading=false;renderBalance();});
+                String account=knownAccount.isEmpty()?identifyBudgetAccount(requestToken):knownAccount;
+                ui(()->{if(isDestroyed()||!requestToken.equals(token))return;if(!account.isEmpty()&&!account.equals(budgetAccount)){budgetAccount=account;budgetDate="";}cuBalance=amount;cuRate=rate;sessionCount=count;balanceAt=System.currentTimeMillis();balanceError="";balanceLoading=false;updateDailyBudget(amount);renderBalance();});
             }catch(Exception e){String detail=e instanceof IOException?String.valueOf(e.getMessage()):e.getClass().getSimpleName();ui(()->{if(isDestroyed()||!requestToken.equals(token))return;boolean first=balanceError.isEmpty();balanceError=detail;balanceLoading=false;renderBalance();if(first||manualRefresh)note("CU残高取得失敗: "+detail);});}
         });
     }
