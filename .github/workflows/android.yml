@@ -36,6 +36,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Restore persistent Android signing key
+        env:
+          SIGNING_KEY_B64: ${{ secrets.COLAB_DEBUG_KEYSTORE_B64 }}
+        shell: bash
+        run: |
+          if [[ -z "$SIGNING_KEY_B64" ]]; then
+            echo "::warning::Persistent signing key not configured. This test build may require uninstalling the previous version."
+            exit 0
+          fi
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$SIGNING_KEY_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
       - name: Build
         run: gradle :app:assembleDebug --stacktrace
       - name: Signing fingerprint
