@@ -27,6 +27,8 @@ public class MainActivity extends Activity {
     private final ArrayList<JSONObject> specs=new ArrayList<>();
     private volatile String token="", runtime="", kernel="", kernelRuntime="";
     private volatile String hfAccess="",hfUser="";
+    private static final String HF_KEY_ALIAS="colabstudio.hf.aes.v1";
+    private boolean hfRemembered=false;
     private Button hfAccountButton;
     private volatile WebSocket socket;
     private volatile boolean executing=false, busy=false, uncertain=false;
@@ -218,7 +220,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 74\n");
+        logBuffer.append(getPreferences(0).getString("savedExecutionLog",""));logBuffer.append("\nUI revision 75\n");restoreHfCredential();
         renewalDay=Math.max(1,Math.min(31,getPreferences(0).getInt("renewalDay",4)));
         gpuPolicy=Math.max(0,Math.min(2,getPreferences(0).getInt("gpuPolicy",1)));releasePolicy=getPreferences(0).getInt("releasePolicy",5);
         runtime=getPreferences(0).getString("runtime","");useSessionApi=getPreferences(0).getBoolean("useSessionApi",false);sessionGpu=getPreferences(0).getString("sessionGpu","");sessionShape=getPreferences(0).getString("sessionShape","");
@@ -291,7 +293,7 @@ public class MainActivity extends Activity {
         LinearLayout actions=row();actions.setClipChildren(false);actions.setClipToPadding(false);p.addView(actions,new LinearLayout.LayoutParams(-1,-2));tile(actions,"文章","",GREEN,0,()->openMode(false));tile(actions,"画像","",PURPLE,1,()->openMode(true));tile(actions,"動画","",VIDEO_ORANGE,2,()->openVideo());
         Button models=button(p,"モデルを探す　›",v->showPage("library"));models.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);setStudioButtonIcon(models,"search");
         LinearLayout gpuCard=card(p,BG);LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);gpuCard.addView(head);head.addView(new StudioIconView("gpu",pageColor("runtime")),new LinearLayout.LayoutParams(dp(24),dp(24)));TextView heading=title(head,"GPU",17);heading.setPadding(dp(8),dp(3),0,dp(4));heading.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));homeGpu=label(head,"未接続",14);
-        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 74");
+        homeConnect=button(gpuCard,"Googleでログイン",v->{if(token.isEmpty())authorize();else showPage("runtime");});homeConnect.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));caption(p,"UI revision 75");
     }
     private void openColab(){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://colab.research.google.com/")));}catch(Exception e){toast("ブラウザを開けませんでした");}}
     private void resetBalance(){budgetAccount="";budgetDate="";budgetOpening=Double.NaN;budgetTarget=Double.NaN;budgetEstimate=0;budgetSampleAt=0;budgetSampleRate=0;cuBalance=Double.NaN;cuRate=Double.NaN;sessionCount=-1;balanceAt=0;balanceError="";balanceLoading=false;renderBalance();}
@@ -1193,15 +1195,48 @@ public class MainActivity extends Activity {
         byte[] bytes=android.util.Base64.decode(result.getString("content"),android.util.Base64.DEFAULT);if(bytes.length!=size)throw new IOException("画像サイズ不一致");return bytes;
     }
     private Request.Builder hfRequest(String url){Request.Builder b=new Request.Builder().url(url);String credential=hfAccess;if(!credential.isEmpty())b.header("Authorization","Bearer "+credential);return b;}
-    private void refreshHfAccount(){if(hfAccountButton!=null)hfAccountButton.setText(hfAccess.isEmpty()?"Hugging Face認証":"Hugging Face · "+(hfUser.isEmpty()?"認証済み":hfUser));}
+    private android.util.AtomicFile hfCredentialFile(){return new android.util.AtomicFile(new File(getNoBackupFilesDir(),"hf-credential.v1"));}
+    private javax.crypto.SecretKey hfCredentialKey(boolean create)throws Exception{
+        java.security.KeyStore store=java.security.KeyStore.getInstance("AndroidKeyStore");store.load(null);
+        java.security.Key existing=store.getKey(HF_KEY_ALIAS,null);
+        if(existing instanceof javax.crypto.SecretKey)return (javax.crypto.SecretKey)existing;
+        if(!create)throw new java.security.GeneralSecurityException("HF key unavailable");
+        javax.crypto.KeyGenerator generator=javax.crypto.KeyGenerator.getInstance("AES","AndroidKeyStore");
+        generator.init(new android.security.keystore.KeyGenParameterSpec.Builder(HF_KEY_ALIAS,android.security.keystore.KeyProperties.PURPOSE_ENCRYPT|android.security.keystore.KeyProperties.PURPOSE_DECRYPT).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build());
+        return generator.generateKey();
+    }
+    private void saveHfCredential(String credential,String username)throws Exception{
+        javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,hfCredentialKey(true));
+        byte[] data=cipher.doFinal(obj("token",credential,"user",username).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        JSONObject stored=obj("iv",android.util.Base64.encodeToString(cipher.getIV(),android.util.Base64.NO_WRAP),"data",android.util.Base64.encodeToString(data,android.util.Base64.NO_WRAP));
+        android.util.AtomicFile file=hfCredentialFile();FileOutputStream out=file.startWrite();
+        try{out.write(stored.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));file.finishWrite(out);}catch(Exception ex){file.failWrite(out);throw ex;}
+        hfRemembered=true;
+    }
+    private void restoreHfCredential(){
+        try{
+            android.util.AtomicFile file=hfCredentialFile();if(!file.getBaseFile().exists())return;
+            JSONObject stored=new JSONObject(new String(file.readFully(),java.nio.charset.StandardCharsets.UTF_8));
+            byte[] iv=android.util.Base64.decode(stored.getString("iv"),android.util.Base64.DEFAULT),data=android.util.Base64.decode(stored.getString("data"),android.util.Base64.DEFAULT);
+            javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");cipher.init(javax.crypto.Cipher.DECRYPT_MODE,hfCredentialKey(false),new javax.crypto.spec.GCMParameterSpec(128,iv));
+            JSONObject decoded=new JSONObject(new String(cipher.doFinal(data),java.nio.charset.StandardCharsets.UTF_8));
+            String value=decoded.getString("token");if(!value.matches("hf_[A-Za-z0-9]{12,}"))throw new IOException("Invalid stored credential");
+            hfAccess=value;hfUser=decoded.optString("user");hfRemembered=true;logBuffer.append("HF credential: restored from encrypted storage\n");
+        }catch(Exception ex){hfAccess="";hfUser="";hfRemembered=false;logBuffer.append("HF credential restore failed; re-enter token\n");}
+    }
+    private void clearStoredHfCredential()throws Exception{
+        java.security.KeyStore store=java.security.KeyStore.getInstance("AndroidKeyStore");store.load(null);if(store.containsAlias(HF_KEY_ALIAS))store.deleteEntry(HF_KEY_ALIAS);
+        android.util.AtomicFile file=hfCredentialFile();file.delete();hfRemembered=false;
+    }
+    private void refreshHfAccount(){if(hfAccountButton!=null)hfAccountButton.setText(hfAccess.isEmpty()?"Hugging Face認証":"Hugging Face · "+(hfUser.isEmpty()?"認証済み":hfUser)+(hfRemembered?" · 保存済み":" · 一時認証"));}
     private void openHfPage(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)));}catch(Exception e){toast("ブラウザを開けません");}}
     private void showHfAccount(){
         if(workspaceLocked()){toast("処理完了後に認証してください");return;}
-        LinearLayout body=column();body.setPadding(dp(18),dp(6),dp(18),dp(10));caption(body,"認証が必要なモデルとその依存モデルを利用するための読み取りトークン。モデル配布元の利用条件への同意も必要です。トークンはアプリ起動中のみ保持し、実行時にColabへ送ります。");
+        LinearLayout body=column();body.setPadding(dp(18),dp(6),dp(18),dp(10));caption(body,"認証が必要なモデルとその依存モデルを利用するための読み取りトークン。モデル配布元の利用条件への同意も必要です。トークンは端末のAndroid Keystoreで暗号化して保存できます。実行時にColabへ送ります。");
         Button tokenPage=button(body,"Hugging Faceでトークンを作成",v->openHfPage("https://huggingface.co/settings/tokens"));setStudioButtonIcon(tokenPage,"external");
-        EditText input=field(body,"Read token (hf_…)","");input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);input.setSaveEnabled(false);
-        AlertDialog d=new StudioDialogBuilder(this).setTitle("Hugging Face認証").setView(body).setNegativeButton("取消",null).setNeutralButton("解除",(dlg,w)->{hfAccess="";hfUser="";refreshHfAccount();toast("Hugging Face認証を解除しました");}).setPositiveButton("認証する",null).create();
-        d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(btn->{String value=input.getText().toString().trim();if(!value.matches("hf_[A-Za-z0-9]{12,}")){input.setError("有効な読み取りトークンを入力してください");return;}d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);catalog.execute(()->{try{JSONObject who=request(new Request.Builder().url("https://huggingface.co/api/whoami-v2").header("Authorization","Bearer "+value),"GET",null);String username=who.optString("name");ui(()->{if(isDestroyed()||!d.isShowing())return;hfAccess=value;hfUser=username;input.setText("");refreshHfAccount();d.dismiss();toast("Hugging Face認証成功"+(username.isEmpty()?"":" · "+username));});}catch(Exception ex){ui(()->{if(!d.isShowing())return;input.setError("認証できません。トークンまたは通信を確認してください");d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);});}});}));d.show();
+        EditText input=field(body,"Read token (hf_…)","");input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);input.setSaveEnabled(false);CheckBox remember=new CheckBox(this);remember.setText("この端末に暗号化して保存する");remember.setChecked(true);body.addView(remember);caption(body,"解除すると保存済みトークンも消去します。");
+        AlertDialog d=new StudioDialogBuilder(this).setTitle("Hugging Face認証").setView(body).setNegativeButton("取消",null).setNeutralButton("解除",(dlg,w)->{hfAccess="";hfUser="";try{clearStoredHfCredential();toast("Hugging Face認証を解除しました");}catch(Exception ex){toast("保存済み認証の消去に失敗しました。端末設定からアプリデータを消去してください");}refreshHfAccount();}).setPositiveButton("認証する",null).create();
+        d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(btn->{String value=input.getText().toString().trim();if(!value.matches("hf_[A-Za-z0-9]{12,}")){input.setError("有効な読み取りトークンを入力してください");return;}d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);catalog.execute(()->{try{JSONObject who=request(new Request.Builder().url("https://huggingface.co/api/whoami-v2").header("Authorization","Bearer "+value),"GET",null);String username=who.optString("name");ui(()->{if(isDestroyed()||!d.isShowing())return;hfAccess=value;hfUser=username;String storage="";try{if(remember.isChecked())saveHfCredential(value,username);else clearStoredHfCredential();storage=hfRemembered?" · 保存済み":" · 一時認証";}catch(Exception ex){hfRemembered=false;try{clearStoredHfCredential();}catch(Exception ignored){}storage=" · 暗号化保存失敗（再起動時に再認証）";}input.setText("");refreshHfAccount();d.dismiss();toast("Hugging Face認証成功"+(username.isEmpty()?"":" · "+username)+storage);});}catch(Exception ex){ui(()->{if(!d.isShowing())return;input.setError("認証できません。トークンまたは通信を確認してください");d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);});}});}));d.show();
     }
     private boolean hfGated(JSONObject info){return info.optBoolean("private")||(info.has("gated")&&!info.isNull("gated")&&!"false".equalsIgnoreCase(info.optString("gated")));}
     private void checkHfRepoAccess(String id,String credential)throws Exception{
@@ -1580,7 +1615,7 @@ public class MainActivity extends Activity {
         Button notifications=button(p,"通知の設定・テスト",v->showNotificationDiagnostics());setStudioButtonIcon(notifications,"sliders");refresh=button(advanced,"GPU候補を更新",v->loadSpecs());test=button(advanced,"GPU接続テスト",v->execute("import torch\nprint(torch.__version__)\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"));
         project=field(advanced,"Google Cloud プロジェクト ID",getPreferences(0).getString("project",DEFAULT_PROJECT));manual=field(advanced,"テスト用 OAuth アクセストークン","");manual.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         button(advanced,"一時トークンで認可をテスト",v->{if(busy||executing||authPending)return;token=manual.getText().toString().trim();manual.setText("");resetBalance();loadBalance(false);loadSpecs();});TextView cert=caption(advanced,"パッケージ: "+getPackageName()+"\nSHA-1: "+certificateSha1());cert.setTextIsSelectable(true);
-        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 74");
+        button(p,"実行ログ",v->showLogs());caption(p,"UI revision 75");
     }
     private void refreshRuntimeInfo(){if(homePlan==null||runtimeInfo==null)return;if(gpuPolicyButton!=null){textIfChanged(gpuPolicyButton,"自動選択："+gpuPolicyNames[gpuPolicy]+"　⌄");textIfChanged(releasePolicyButton,"解放："+releasePolicyName()+"　⌄");enabled(gpuPolicyButton,!busy&&!executing&&!gpuDialog);enabled(releasePolicyButton,!busy&&!executing&&!gpuDialog);}if(connectionMode!=null){textIfChanged(connectionMode,"接続方式："+(useSessionApi?"Colabセッション":"公開API")+"　⌄");visibilityIfChanged(connectionMode,runtime.isEmpty()?View.VISIBLE:View.GONE);enabled(connectionMode,!busy&&!executing&&!authPending&&runtime.isEmpty());}textIfChanged(homePlan,token.isEmpty()?"未認証":plan);String elapsed=runtimeStart>0?String.format(Locale.US," · %02d:%02d",Math.max(0,System.currentTimeMillis()-runtimeStart)/60000,(Math.max(0,System.currentTimeMillis()-runtimeStart)/1000)%60):"";String s=runtime.isEmpty()?"未接続":(activeGpu.isEmpty()?"接続状態を確認":activeGpu.replace(" / SHAPE_STANDARD","").replace(" / SHAPE_HIGHMEM"," High RAM"))+elapsed;if(busy&&!runtime.isEmpty()&&runtimeStart==0)s="起動確認中";else if(uncertain&&!runtime.isEmpty())s="状態未確認";if(gpuRetryActive)s=gpuRetryTarget+(gpuRetryCancelled?" · 停止中":" · 確保待ち");textIfChanged(homeGpu,s);if(compactGpu!=null){String label=runtime.isEmpty()?"GPU":uncertain?"確認":activeGpu.isEmpty()?"接続中":activeGpu.split(" /")[0];if(!label.contentEquals(compactGpu.getText()))textIfChanged(compactGpu,label);}String idleInfo="";if(!runtime.isEmpty()&&!executing&&!busy&&!uncertain&&idleSince>0&&releasePolicy>=0){long left=Math.max(0,idleDelay()- (SystemClock.elapsedRealtime()-idleSince));idleInfo=String.format(Locale.US,"\n自動解放まで %d:%02d",left/60000,left/1000%60);}textIfChanged(runtimeInfo,s+idleInfo);textIfChanged(homeConnect,token.isEmpty()?"Googleでログイン":runtime.isEmpty()?"GPUを選ぶ":"GPU管理");textIfChanged(quickGpu,gpuRetryActive?"GPU待機":runtime.isEmpty()?"GPU":busy?"処理中":token.isEmpty()?"GPU確認":"GPU解放");}
     private void chooseGpuPolicy(){new StudioDialogBuilder(this).setTitle("GPU自動選択").setSingleChoiceItems(gpuPolicyNames,gpuPolicy,(d,i)->{gpuPolicy=i;getPreferences(0).edit().putInt("gpuPolicy",i).apply();refreshRuntimeInfo();d.dismiss();}).setNegativeButton("取消",null).show();}
@@ -2082,7 +2117,7 @@ public class MainActivity extends Activity {
     }
     private void execute(String code,boolean persist){
         if(executing||busy||uncertain||runtime.isEmpty()||storageBusy)return;
-        specialJob=code.startsWith("# STUDIO_MOUNT")?"mount":code.startsWith("# STUDIO_CACHE")?"cache":"";activeWork=persist&&specialJob.isEmpty()?draftWork:null;final boolean special=!specialJob.isEmpty(),mountJob="mount".equals(specialJob),apiCacheJob=code.startsWith("# STUDIO_CACHE_API");driveAuthInProgress=false;videoJob=persist&&videoMode&&!special;final String requestedModel=persist&&!special?(videoJob?videoModel:model.getText().toString().trim()):"";final String sourceMode=special||code.startsWith("# STUDIO_UPSCALE")?"web":modelSource(requestedModel);final boolean apiRestore=persist&&!special&&"drive".equals(sourceMode)&&apiDriveSaved(requestedModel),mountRestore=persist&&!special&&"drive".equals(sourceMode)&&!apiRestore,needsDriveAccess=apiCacheJob||apiRestore;final String driveCredential=needsDriveAccess&&directDriveReady()?driveAccess:"";final String hfCredential=persist&&!special?hfAccess:"";final boolean needsHfAccess=!hfCredential.isEmpty();if(needsDriveAccess&&driveCredential.isEmpty()){toast("Driveに再接続してください");showPage("library");armIdle();return;}if(mountRestore&&!runtime.equals(driveReadyRuntime)){toast("旧方式のDrive保存です。通常取得に戻すかDriveへ保存し直してください");showPage("library");armIdle();return;}final String selectedSavedModel=persist&&imageMode&&!videoJob&&!special&&"local".equals(sourceMode)?requestedModel:"";if(persist&&!special)note("Model source: "+sourceMode+" · "+requestedModel);
+        specialJob=code.startsWith("# STUDIO_MOUNT")?"mount":code.startsWith("# STUDIO_CACHE")?"cache":"";activeWork=persist&&specialJob.isEmpty()?draftWork:null;final boolean special=!specialJob.isEmpty(),mountJob="mount".equals(specialJob),apiCacheJob=code.startsWith("# STUDIO_CACHE_API");driveAuthInProgress=false;videoJob=persist&&videoMode&&!special;final String requestedModel=persist&&!special?(videoJob?videoModel:model.getText().toString().trim()):"";final String sourceMode=special||code.startsWith("# STUDIO_UPSCALE")?"web":modelSource(requestedModel);final boolean apiRestore=persist&&!special&&"drive".equals(sourceMode)&&apiDriveSaved(requestedModel),mountRestore=persist&&!special&&"drive".equals(sourceMode)&&!apiRestore,needsDriveAccess=apiCacheJob||apiRestore;final String driveCredential=needsDriveAccess&&directDriveReady()?driveAccess:"";final String hfCredential=persist&&!special?hfAccess:"";final boolean needsHfAccess=!hfCredential.isEmpty();if(persist&&!special)note("HF credential: "+(needsHfAccess?"present · sending via password input":"not configured · public models only"));if(needsDriveAccess&&driveCredential.isEmpty()){toast("Driveに再接続してください");showPage("library");armIdle();return;}if(mountRestore&&!runtime.equals(driveReadyRuntime)){toast("旧方式のDrive保存です。通常取得に戻すかDriveへ保存し直してください");showPage("library");armIdle();return;}final String selectedSavedModel=persist&&imageMode&&!videoJob&&!special&&"local".equals(sourceMode)?requestedModel:"";if(persist&&!special)note("Model source: "+sourceMode+" · "+requestedModel);
         idleSince=0;beginTransfer();executing=true;recoveryNotice=false;resultAuthNeeded=false;lastResultAuthAttempt=0;lastResultErrorAt=0;lastResultError="";fastResultSignal=false;pollConnection=null;long gen=++generation;String target=runtime;if(special){storageMessage(mountJob?"Drive接続中…":"モデル保存中…");}else if(videoJob){videoView.pause();videoResultInfo.setText("生成中 · 前回の動画は保存可能");}else if(!imageMode){output.setText("");image.setImageDrawable(null);image.setVisibility(View.GONE);hasImage=false;saveImage.setVisibility(View.GONE);animateImage.setVisibility(View.GONE);clearImageResults();}state("実行準備中…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);update();
         saveProject();worker.execute(()->{try{
             JSONObject c=connectionFor(target);
